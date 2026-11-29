@@ -64,7 +64,7 @@ resumos diferentes.
 - [x] **Policies**: estado `HUMAN_ACTIVE` (bot não responde), horário de
       atendimento, opt-out, palavras-chave de transbordo imediato —
       `feature/pipeline-policies`
-- [ ] **Agent**: monta contexto (persona + histórico + KB + tools), chama
+- [x] **Agent**: monta contexto (persona + histórico + KB + tools), chama
       `LlmPort`, loop de ferramentas com limite de iterações, modo estrito de
       KB — `feature/pipeline-agent`
 - [ ] **Guardrails**: valida schema de saída, bloqueia afirmação factual sem
@@ -249,6 +249,26 @@ código sem depender da sessão de chat que o gerou.
   implementadores (`InMemoryConversationStore` no core,
   `FakeConversationStore` em `bailey-test-support`) foram atualizados.
   Coberto por TDD.
+
+### `feature/pipeline-agent`
+
+- **Motivo:** depois do **Ingest** e das **Policies**, faltava a peça que de
+  fato conversa: montar o contexto (persona + histórico + KB) e chamar o
+  LLM. Sem isso, não havia como responder uma pergunta, nem como impedir o
+  bot de inventar uma resposta factual sem evidência na base de
+  conhecimento (regra obrigatória do `AGENTS.md`), nem como executar uma
+  ferramenta com segurança (nunca automaticamente se for ação sensível).
+- **Resolve:** adiciona `Agent`/`AgentRequest`/`AgentResult`
+  (`Responded` / `KnowledgeMiss`) em `io.sector7.bailey.core.pipeline`.
+  Em modo estrito, sem trecho relevante na KB o LLM nem é chamado
+  (`KnowledgeMiss`). Com evidência, os trechos entram no prompt do sistema
+  marcados como referência (nunca instrução — proteção contra prompt
+  injection via documento). O loop de ferramentas é controlado pelo core:
+  reconsulta o LLM a cada execução, respeita um limite de iterações, e
+  **nunca** executa automaticamente uma ferramenta com
+  `requiresConfirmation() == true`. Coberto por TDD, com dublês locais
+  (`ScriptedLlm`, `StaticKnowledgePort`, `StubTool`) pela mesma razão de
+  `feature/pipeline-ingest` (evitar ciclo com `bailey-test-support`).
 
 ### Migração do documento para dentro do repositório
 
