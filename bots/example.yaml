@@ -1,0 +1,33 @@
+id: exemplo
+name: Bot de exemplo
+locale: pt-BR
+persona:
+  tone: cordial e objetivo
+  instructions: |
+    Você atende clientes do Bot de exemplo...
+llm:
+  provider: anthropic
+  model: <modelo>
+  fallback: { provider: openai, model: <modelo> }
+knowledge:
+  strict: true
+  top_k: 5
+  min_score: 0.75
+buffer:
+  enabled: true
+  window_ms: 6000
+business_hours:
+  timezone: America/Sao_Paulo
+  schedule:
+    mon-fri: ["08:00-18:00"]
+  off_hours_behavior: answer_and_notify
+handoff:
+  adapter: webhook
+  keywords: ["atendente", "humano", "pessoa"]
+  on_kb_miss: offer
+  human_inactivity_release_min: 60
+channels: []
+tools:
+  - collect_lead
+retention:
+  messages_days: 180
