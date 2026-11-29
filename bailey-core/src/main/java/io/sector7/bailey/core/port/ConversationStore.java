@@ -1,10 +1,35 @@
 package io.sector7.bailey.core.port;
 
+import io.sector7.bailey.core.domain.BotId;
+import io.sector7.bailey.core.domain.Contact;
+import io.sector7.bailey.core.domain.ContactRef;
+import io.sector7.bailey.core.domain.Conversation;
+import io.sector7.bailey.core.domain.ConversationId;
+import io.sector7.bailey.core.domain.InboundMessage;
+import io.sector7.bailey.core.domain.OutboundReply;
+import io.sector7.bailey.core.domain.SourceRef;
+
+import java.util.Optional;
+
 /**
- * Porta de persistencia de contatos, conversas, mensagens, estado,
- * idempotencia e resumo. Assinatura ainda em definicao (ver ARCHITECTURE.md
- * secao 7) — operacoes concretas entram conforme os casos de uso do core
- * forem implementados (M1 em diante).
+ * Persistencia de contatos, conversas, mensagens, estado e idempotencia
+ * (ARCHITECTURE.md secao 7 e 15).
  */
 public interface ConversationStore {
+
+    /** Resultado armazenado para {@code botId + source.kind + messageId}, se a mensagem ja foi processada. */
+    Optional<OutboundReply> findIdempotentReply(BotId botId, SourceRef source, String messageId);
+
+    void recordIdempotentReply(BotId botId, SourceRef source, String messageId, OutboundReply reply);
+
+    Contact findOrCreateContact(BotId botId, ContactRef contactRef);
+
+    Conversation findOrCreateConversation(BotId botId, Contact contact, SourceRef source);
+
+    Optional<Conversation> findConversationById(ConversationId id);
+
+    /** Atualiza estado/versao; lanca {@link OptimisticLockException} se {@code conversation.version()} estiver desatualizada. */
+    Conversation save(Conversation conversation);
+
+    void appendMessage(ConversationId conversationId, InboundMessage message, String traceId);
 }
