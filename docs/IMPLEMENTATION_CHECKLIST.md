@@ -1,0 +1,277 @@
+# Atendente Kit — Checklist de implementação
+
+> Documento de apoio para retomar o trabalho caso a sessão/contexto seja perdido.
+> Reflete o estado real do código nesta branch (`develop`).
+> Leia junto com `AGENTS.md` (raiz) e `docs/ARCHITECTURE.md`.
+>
+> **Localização canônica**: este arquivo vive em `docs/IMPLEMENTATION_CHECKLIST.md`
+> dentro do próprio repositório. Era mantido em `c:\dev\portfolio\docs` fora do
+> projeto; a partir de 2026-11-29 esse arquivo externo só tem um ponteiro para
+> aqui — toda edição passa a ser feita nesta cópia versionada com o código.
+
+## Regra de processo
+
+**Cada item não marcado deste checklist é implementado em uma branch própria**,
+criada a partir de `develop`: `feature/<nome-descritivo>` (slug sugerido ao lado
+de cada item). **A branch é criada antes da primeira edição de arquivo** — não
+depois, como correção. Ao concluir: merge `--no-ff` em `develop`, branch
+apagada. Não pular marcos futuros (ver seção "Roadmap" do `AGENTS.md`) —
+terminar o item atual, com teste, antes de abrir o próximo.
+
+Abordagem: **TDD** para código novo no `core` (teste antes da implementação,
+contra fakes). Ordem de implementação é de dentro para fora (hexagonal):
+pipeline do `core` primeiro, depois adaptadores de infraestrutura, depois a
+camada web/segurança.
+
+**Este documento é atualizado na mesma sessão em que o item é concluído** —
+nunca depois, como tarefa separada. Isso inclui marcar o checkbox e escrever
+a entrada em "Histórico de implementação" (motivo + o que resolve). Um item
+só é considerado concluído quando o documento também reflete isso.
+
+**O resumo (o que foi feito + qual problema resolve) só é entregue ao
+concluir e commitar um item do checklist** — não a cada instrução ou passo
+intermediário (ex.: criar branch, apagar branch, mergear). O mesmo texto é a
+base da entrada em "Histórico de implementação" abaixo — não são dois
+resumos diferentes.
+
+---
+
+## 1. Fundação (concluído)
+
+- [x] Estrutura multi-módulo Maven (`bailey-core`, `bailey-adapters`,
+      `bailey-app`, `bailey-test-support`) — `feature/config`
+- [x] Domínio canônico (records/sealed interfaces, seção 5 do
+      `ARCHITECTURE.md`) em `bailey-core`
+- [x] Portas do core (interfaces, seção 7) em `bailey-core`
+- [x] ArchUnit travando a pureza do core (sem Spring/Jackson/JDBC)
+- [x] Testes unitários dos invariantes do domínio e das portas com validação
+      — `feature/unit-tests`
+
+## 2. Core — pipeline de casos de uso (próximo)
+
+- [x] Definir os métodos concretos de `ConversationStore` (hoje é interface
+      marcadora): idempotência, CRUD de contato/conversa, estado,
+      versionamento otimista — `feature/conversation-store-contract`.
+      Entidades `Contact` e `Conversation`/`ConversationState` (com
+      transições válidas e `OptimisticLockException`) adicionadas ao core,
+      cobertas por TDD.
+- [x] Fakes em `bailey-test-support` (`FakeConversationStore`, `FakeLlm`,
+      `FakeKnowledgePort`, `FakeEventPublisher`, `FakeJobScheduler`,
+      `FakeHandoffPort`) — `feature/test-support-fakes`
+- [x] **Ingest**: valida envelope, verifica idempotência
+      (`botId + source.kind + message.id`), resolve/cria `Contact` e
+      `Conversation`, persiste com `traceId` — `feature/pipeline-ingest`
+- [x] **Policies**: estado `HUMAN_ACTIVE` (bot não responde), horário de
+      atendimento, opt-out, palavras-chave de transbordo imediato —
+      `feature/pipeline-policies`
+- [ ] **Agent**: monta contexto (persona + histórico + KB + tools), chama
+      `LlmPort`, loop de ferramentas com limite de iterações, modo estrito de
+      KB — `feature/pipeline-agent`
+- [ ] **Guardrails**: valida schema de saída, bloqueia afirmação factual sem
+      evidência, limita tamanho/quantidade de mensagens, retry com instrução
+      corretiva — `feature/pipeline-guardrails`
+- [ ] **Dispatcher**: persiste resposta, decide canal vs. cérebro, executa
+      handoff, grava eventos no outbox na mesma transação —
+      `feature/pipeline-dispatcher`
+- [ ] Caso de uso `HandleInboundMessage` orquestrando o pipeline completo
+      (Ingest → Policies → Agent → Guardrails → Dispatcher) —
+      `feature/handle-inbound-message`
+- [ ] Buffer/debounce (pode ficar para M2 — não é estrito para M1 com canal
+      `http` síncrono) — `feature/pipeline-buffer`
+
+## 3. Adapters — infraestrutura concreta
+
+- [ ] `ConversationStore` via Postgres (`JdbcClient`) —
+      `feature/adapter-postgres-store`
+- [ ] Migração Flyway inicial: `bots`, `contacts`, `conversations`,
+      `messages`, `idempotency_keys` — `feature/flyway-initial-schema`
+- [ ] `LlmPort` via Anthropic (Spring AI) — `feature/adapter-llm-anthropic`
+- [ ] `KnowledgePort` via pgvector — `feature/adapter-knowledge-pgvector`
+- [ ] `EventPublisher` via outbox Postgres — `feature/adapter-outbox`
+- [ ] `TransactionRunner` via `TransactionTemplate` —
+      `feature/adapter-transaction-runner`
+- [ ] `ChannelPort` modo `http` (síncrono) para `POST /v1/messages` —
+      `feature/adapter-channel-http`
+
+## 4. App — API, segurança, observabilidade
+
+- [ ] DTOs + controller `POST /v1/messages` (modo `sync`) —
+      `feature/api-messages-endpoint`
+- [ ] Spring Security: filtro de API key (hash, escopos, `botIds`
+      permitidos) — `feature/security-api-key`
+- [ ] Tabela `api_keys` + migração Flyway — `feature/flyway-api-keys`
+- [ ] Rate limit por chave (Bucket4j) — `feature/api-rate-limit`
+- [ ] Erros no padrão RFC 9457 (`ProblemDetail`) —
+      `feature/api-problem-details`
+- [ ] Logging estruturado real: MDC (`traceId`, `botId`, `conversationId`) +
+      mascaramento de PII no Logback — `feature/observability-logging`
+- [ ] `application.yml` de produção (datasource real, segredos via env) —
+      `feature/infra-datasource-config`
+- [ ] Validar `docker-compose` local de ponta a ponta —
+      `feature/infra-docker-validation`
+
+## 5. Entrega do marco M1 (Cérebro)
+
+- [ ] Teste de ponta a ponta do modo cérebro síncrono com Testcontainers
+      (Postgres + pgvector reais, `LlmPort` fake ou `-Plive` manual) —
+      `feature/e2e-m1-sync`
+- [ ] Revisar `AGENTS.md`/`ARCHITECTURE.md`: marcar M1 como entregue, abrir
+      decisões em aberto (seção 24) relevantes como ADR em `docs/adr/`
+- [ ] Criar a tag `m1-cerebro` (ver "Tags de entrega" abaixo)
+
+---
+
+## Tags de entrega (marcos M1–M5)
+
+Uma tag só é criada quando um **marco inteiro do roadmap** (`AGENTS.md` —
+M1 Cérebro, M2 WhatsApp, M3 Humano e eventos, M4 Ações, M5 Operação) está
+completo **e** demonstrável de ponta a ponta — não a cada feature/checklist
+item, e não só porque os testes automatizados passam. "Demonstrável" aqui
+significa: subir a aplicação (`docker compose` ou `spring-boot:run`) e
+exercitar o fluxo real do marco (ex., para M1: um `POST /v1/messages` real
+recebendo resposta do núcleo).
+
+Critério objetivo para abrir uma tag:
+
+1. Todos os itens das seções do checklist que compõem aquele marco estão
+   marcados `- [x]`.
+2. Existe um teste (ou um passo manual documentado) que prova o fluxo de
+   ponta a ponta do marco, não só unidades isoladas.
+3. `./mvnw verify` passa limpo na `develop` depois do merge do último item.
+
+Convenção de tag (anotada, não leve):
+
+```bash
+git checkout develop
+git pull  # se houver remoto
+git tag -a m1-cerebro -m "M1 - Cerebro: core + canal http sincrono + 1 LLM + memoria + KB estrita + API keys + logs"
+git push origin m1-cerebro   # só se/quando houver remoto configurado
+```
+
+Nome da tag: `m{N}-{slug-curto-do-marco}` (`m1-cerebro`, `m2-whatsapp`,
+`m3-humano-eventos`, `m4-acoes`, `m5-operacao`), tudo minúsculo, sem espaços.
+Não é necessário bump de versão no `pom.xml` (continua `0.0.1-SNAPSHOT`) só
+por causa da tag — isso é uma decisão separada, a tomar se/quando o projeto
+for publicado.
+
+---
+
+## Histórico de implementação
+
+Para cada feature concluída: por que ela foi feita (o problema que existia
+antes) e o que ela resolve. Serve para reconstruir o raciocínio por trás do
+código sem depender da sessão de chat que o gerou.
+
+### `feature/config`
+
+- **Motivo:** o repositório era um esqueleto único do Spring Initializr
+  (`io.sector7.bailey`), sem separação entre domínio e infraestrutura — não
+  dava para garantir a regra hexagonal do `AGENTS.md` nem começar o core.
+- **Resolve:** reestrutura em multi-módulo Maven (`bailey-core`,
+  `bailey-adapters`, `bailey-app`, `bailey-test-support`), com as
+  dependências corretas por módulo, ArchUnit travando a pureza do core, e
+  `AGENTS.md`/`ARCHITECTURE.md` replicados no repositório.
+
+### `feature/unit-tests`
+
+- **Motivo:** domínio (records com invariantes) e portas com validação
+  foram criados sem nenhum teste; uma regressão num invariante (ex.:
+  mensagem `TEXT` sem texto) passaria silenciosamente.
+- **Resolve:** cobre os invariantes do domínio e das portas com testes
+  unitários (JUnit 5 + AssertJ) e formaliza a prática de TDD no `AGENTS.md`
+  para código novo do core.
+
+### `feature/conversation-store-contract`
+
+- **Motivo:** `ConversationStore` era uma interface marcadora sem métodos
+  (deixada assim de propósito nos docs). Sem um contrato concreto não era
+  possível avançar para o próximo item do pipeline (**Ingest**), que
+  depende de checar idempotência e de resolver contato/conversa.
+- **Resolve:** modela `Contact` e `Conversation`/`ConversationState` no
+  core — transições de estado válidas por construção, `HUMAN_ACTIVE` nunca
+  permite resposta do bot — e define os métodos de `ConversationStore`
+  necessários para idempotência, CRUD de contato/conversa e persistência de
+  estado com versionamento otimista (`OptimisticLockException`). Tudo
+  coberto por TDD.
+
+### `feature/test-support-fakes`
+
+- **Motivo:** o pipeline do core (próximo item: **Ingest**) precisa ser
+  escrito via TDD contra as portas (`ConversationStore`, `LlmPort`,
+  `KnowledgePort`, `EventPublisher`, `JobScheduler`, `HandoffPort`), mas
+  nenhuma implementação em memória delas existia ainda — sem fakes, cada
+  teste de caso de uso teria que subir Postgres/LLM real ou reimplementar
+  um dublê do zero.
+- **Resolve:** adiciona `FakeConversationStore` (idempotência, CRUD de
+  contato/conversa, estado com versionamento otimista, mensagens),
+  `FakeLlm` (resposta programável + último request enviado),
+  `FakeKnowledgePort` (chunks configuráveis), `FakeEventPublisher`,
+  `FakeJobScheduler` (debounce por id + jobs avulsos) e `FakeHandoffPort`
+  em `bailey-test-support`, todos cobertos por teste próprio (TDD).
+
+### `feature/pipeline-ingest`
+
+- **Motivo:** nenhuma classe do pipeline (seção 6 do `ARCHITECTURE.md`)
+  existia ainda — só domínio e portas. Sem o primeiro passo (**Ingest**),
+  não havia como receber uma mensagem e decidir se ela é nova, duplicada
+  (idempotência) ou pertence a uma conversa já existente.
+- **Resolve:** adiciona `Ingest` (+ `IngestResult` sealed: `Accepted` /
+  `Duplicate`) em `io.sector7.bailey.core.pipeline`. Verifica idempotência
+  por `botId + source.kind + messageId`, resolve ou cria `Contact` e
+  `Conversation`, e persiste a mensagem com `traceId`. Coberto por TDD.
+- **Nota de arquitetura (não repetir esse erro):** os testes do pipeline
+  dentro de `bailey-core` **não podem** depender de `bailey-test-support`
+  — esse módulo depende de `bailey-core`, então o caminho inverso criaria
+  um ciclo no reactor do Maven, além de violar a regra 1 do `AGENTS.md`
+  ("`atendente-core` depende apenas do JDK e do JSpecify"). Por isso o
+  `IngestTest` usa um duble local (`InMemoryConversationStore`, em
+  `bailey-core/src/test/...`), não o `FakeConversationStore` de
+  `bailey-test-support`. Os fakes de `bailey-test-support` continuam
+  servindo para os testes de contrato dos adaptadores e os golden tests em
+  `bailey-app` (que podem depender de `bailey-core` e de
+  `bailey-test-support` sem ciclo).
+
+### `feature/pipeline-policies`
+
+- **Motivo:** depois do **Ingest**, a mensagem ainda passa por regras
+  determinísticas antes de qualquer chamada à IA (seção 6.4 do
+  `ARCHITECTURE.md`): sem elas, o bot responderia mesmo com um atendente
+  humano na conversa, mesmo com o contato pedindo para parar de receber
+  mensagens, ou fora do horário combinado com o cliente.
+- **Resolve:** adiciona `Policies`/`PolicyDecision` (`Continue`,
+  `BlockSilently`, `RequestHandoff`, `RespondWithNotice`) em
+  `io.sector7.bailey.core.pipeline`, avaliando nesta ordem: estado da
+  conversa (`HUMAN_ACTIVE` nunca responde), opt-out ("parar"/"sair", que
+  também persiste o contato via `ConversationStore.save(Contact)`),
+  palavra-chave de transbordo, e horário de atendimento
+  (`BusinessHours`/`TimeRange`/`OffHoursBehavior`, novos tipos de domínio).
+  `ConversationStore` ganhou `findContactById` e `save(Contact)` — ambos os
+  implementadores (`InMemoryConversationStore` no core,
+  `FakeConversationStore` em `bailey-test-support`) foram atualizados.
+  Coberto por TDD.
+
+### Migração do documento para dentro do repositório
+
+- **Motivo:** o checklist vivia em `c:\dev\portfolio\docs`, fora do
+  controle de versão do projeto — divergia silenciosamente do código e não
+  era revisável junto com o PR que ele descreve.
+- **Resolve:** move o checklist para `docs/IMPLEMENTATION_CHECKLIST.md`
+  dentro do repositório (acompanha `AGENTS.md` na raiz e
+  `docs/ARCHITECTURE.md`, já copiados antes). Define o critério objetivo
+  para quando um conjunto de features vira um entregável marcável com tag
+  (seção "Tags de entrega" acima): só nos marcos M1–M5 do `AGENTS.md`,
+  quando completos e demonstráveis de ponta a ponta — não a cada feature.
+
+---
+
+## Como retomar
+
+1. Ver qual é o primeiro item não marcado (`- [ ]`) na seção mais no topo.
+2. Criar a branch sugerida a partir de `develop`.
+3. TDD quando o item for lógica de `core` (fakes já existentes ou criados
+   nesse mesmo item).
+4. Marcar o item como `- [x]` neste arquivo no commit que o conclui **e**
+   adicionar uma entrada na seção "Histórico de implementação" acima, com
+   o motivo (o que não dava para fazer antes) e o que a feature resolve.
+5. Se o item concluído fecha um marco inteiro do roadmap (M1–M5), seguir a
+   seção "Tags de entrega" antes de considerar o marco encerrado.
