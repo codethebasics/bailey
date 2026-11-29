@@ -1,0 +1,92 @@
+package io.sector7.bailey.testsupport;
+
+import io.sector7.bailey.core.domain.BotId;
+import io.sector7.bailey.core.domain.Contact;
+import io.sector7.bailey.core.domain.ContactId;
+import io.sector7.bailey.core.domain.ContactRef;
+import io.sector7.bailey.core.domain.Conversation;
+import io.sector7.bailey.core.domain.ConversationId;
+import io.sector7.bailey.core.domain.ConversationState;
+import io.sector7.bailey.core.domain.InboundMessage;
+import io.sector7.bailey.core.domain.OutboundReply;
+import io.sector7.bailey.core.domain.SourceRef;
+import io.sector7.bailey.core.port.ConversationStore;
+import io.sector7.bailey.core.port.OptimisticLockException;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+
+/** Implementacao em memoria de {@link ConversationStore} para testes do pipeline, sem Postgres. */
+public class FakeConversationStore implements ConversationStore {
+
+    private final Map<String, OutboundReply> idempotentReplies = new ConcurrentHashMap<>();
+    private final Map<String, Contact> contactsByKey = new ConcurrentHashMap<>();
+    private final Map<String, ConversationId> conversationIdByContact = new ConcurrentHashMap<>();
+    private final Map<ConversationId, Conversation> conversations = new ConcurrentHashMap<>();
+    private final Map<ConversationId, List<InboundMessage>> messagesByConversation = new ConcurrentHashMap<>();
+
+    @Override
+    public Optional<OutboundReply> findIdempotentReply(BotId botId, SourceRef source, String messageId) {
+        return Optional.ofNullable(idempotentReplies.get(idempotencyKey(botId, source, messageId)));
+    }
+
+    @Override
+    public void recordIdempotentReply(BotId botId, SourceRef source, String messageId, OutboundReply reply) {
+        idempotentReplies.put(idempotencyKey(botId, source, messageId), reply);
+    }
+
+    @Override
+    public Contact findOrCreateContact(BotId botId, ContactRef contactRef) {
+        String key = botId.value() + "|" + contactRef.externalId();
+        return contactsByKey.computeIfAbsent(key, ignored -> new Contact(
+                new ContactId(contactRef.externalId()),
+                contactRef.externalId(),
+                contactRef.phone(),
+                contactRef.name(),
+                false));
+    }
+
+    @Override
+    public Conversation findOrCreateConversation(BotId botId, Contact contact, SourceRef source) {
+        String key = botId.value() + "|" + contact.id().value();
+        ConversationId id = conversationIdByContact.computeIfAbsent(key, ignored -> ConversationId.newId());
+        return conversations.computeIfAbsent(id, newId ->
+                new Conversation(newId, botId, contact.id(), ConversationState.BOT_ACTIVE, 0L, null, null));
+    }
+
+    @Override
+    public Optional<Conversation> findConversationById(ConversationId id) {
+        return Optional.ofNullable(conversations.get(id));
+    }
+
+    @Override
+    public Conversation save(Conversation conversation) {
+        Conversation current = conversations.get(conversation.id());
+        if (current == null || current.version() != conversation.version()) {
+            throw new OptimisticLockException("Versao desatualizada para " + conversation.id());
+        }
+        Conversation updated = new Conversation(
+                conversation.id(), conversation.botId(), conversation.contactId(),
+                conversation.state(), conversation.version() + 1,
+                conversation.summary(), conversation.assignedDepartment());
+        conversations.put(updated.id(), updated);
+        return updated;
+    }
+
+    @Override
+    public void appendMessage(ConversationId conversationId, InboundMessage message, String traceId) {
+        messagesByConversation.computeIfAbsent(conversationId, ignored -> new ArrayList<>()).add(message);
+    }
+
+    /** Ajuda os testes a inspecionar o que foi persistido; nao faz parte do contrato de ConversationStore. */
+    public List<InboundMessage> messagesOf(ConversationId conversationId) {
+        return List.copyOf(messagesByConversation.getOrDefault(conversationId, List.of()));
+    }
+
+    private static String idempotencyKey(BotId botId, SourceRef source, String messageId) {
+        return botId.value() + "|" + source.kind() + "|" + messageId;
+    }
+}

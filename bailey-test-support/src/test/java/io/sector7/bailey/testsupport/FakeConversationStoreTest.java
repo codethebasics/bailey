@@ -1,0 +1,119 @@
+package io.sector7.bailey.testsupport;
+
+import io.sector7.bailey.core.domain.BotId;
+import io.sector7.bailey.core.domain.Contact;
+import io.sector7.bailey.core.domain.ContactRef;
+import io.sector7.bailey.core.domain.Conversation;
+import io.sector7.bailey.core.domain.ConversationState;
+import io.sector7.bailey.core.domain.InboundMessage;
+import io.sector7.bailey.core.domain.MessageType;
+import io.sector7.bailey.core.domain.OutboundReply;
+import io.sector7.bailey.core.domain.ReplyPart;
+import io.sector7.bailey.core.domain.SourceRef;
+import io.sector7.bailey.core.port.OptimisticLockException;
+import org.junit.jupiter.api.Test;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+class FakeConversationStoreTest {
+
+    private final FakeConversationStore store = new FakeConversationStore();
+    private final BotId botId = new BotId("clinica-sorriso");
+    private final SourceRef source = new SourceRef("http", null, "n8n-exec-1");
+    private final ContactRef contactRef = new ContactRef("5561999990000", "5561999990000", "Ana");
+
+    @Test
+    void findIdempotentReplyIsEmptyWhenNothingWasRecorded() {
+        assertThat(store.findIdempotentReply(botId, source, "msg-1")).isEmpty();
+    }
+
+    @Test
+    void recordedIdempotentReplyCanBeRetrieved() {
+        OutboundReply reply = new OutboundReply(
+                io.sector7.bailey.core.domain.ConversationId.newId(),
+                List.of(new ReplyPart.Text("ola")), null, List.of());
+
+        store.recordIdempotentReply(botId, source, "msg-1", reply);
+
+        assertThat(store.findIdempotentReply(botId, source, "msg-1")).contains(reply);
+    }
+
+    @Test
+    void idempotentReplyIsScopedByBotAndSourceKindAndMessageId() {
+        OutboundReply reply = new OutboundReply(
+                io.sector7.bailey.core.domain.ConversationId.newId(),
+                List.of(), null, List.of());
+        store.recordIdempotentReply(botId, source, "msg-1", reply);
+
+        assertThat(store.findIdempotentReply(new BotId("outro-bot"), source, "msg-1")).isEmpty();
+        assertThat(store.findIdempotentReply(botId, new SourceRef("evolution", null, null), "msg-1")).isEmpty();
+        assertThat(store.findIdempotentReply(botId, source, "msg-2")).isEmpty();
+    }
+
+    @Test
+    void findOrCreateContactCreatesOnFirstCallAndReusesOnSecond() {
+        Contact first = store.findOrCreateContact(botId, contactRef);
+        Contact second = store.findOrCreateContact(botId, contactRef);
+
+        assertThat(first.id()).isEqualTo(second.id());
+        assertThat(first.externalId()).isEqualTo("5561999990000");
+    }
+
+    @Test
+    void findOrCreateConversationCreatesOnFirstCallAndReusesOnSecond() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+
+        Conversation first = store.findOrCreateConversation(botId, contact, source);
+        Conversation second = store.findOrCreateConversation(botId, contact, source);
+
+        assertThat(first.id()).isEqualTo(second.id());
+        assertThat(first.state()).isEqualTo(ConversationState.BOT_ACTIVE);
+        assertThat(first.version()).isEqualTo(0L);
+    }
+
+    @Test
+    void findConversationByIdReturnsEmptyWhenUnknown() {
+        assertThat(store.findConversationById(io.sector7.bailey.core.domain.ConversationId.newId())).isEmpty();
+    }
+
+    @Test
+    void saveUpdatesStateAndIncrementsVersionWhenVersionMatches() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+
+        Conversation saved = store.save(conversation.withState(ConversationState.HANDOFF_PENDING));
+
+        assertThat(saved.state()).isEqualTo(ConversationState.HANDOFF_PENDING);
+        assertThat(saved.version()).isEqualTo(1L);
+        assertThat(store.findConversationById(conversation.id())).contains(saved);
+    }
+
+    @Test
+    void saveRejectsStaleVersion() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+        store.save(conversation.withState(ConversationState.HANDOFF_PENDING));
+
+        assertThatThrownBy(() -> store.save(conversation.withState(ConversationState.CLOSED)))
+                .isInstanceOf(OptimisticLockException.class);
+    }
+
+    @Test
+    void appendMessageAccumulatesMessagesPerConversation() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+        InboundMessage message = new InboundMessage(
+                "msg-1", botId, source, contactRef, null,
+                MessageType.TEXT, "oi", null, Instant.parse("2026-11-29T12:00:00Z"), Map.of());
+
+        store.appendMessage(conversation.id(), message, "trace-1");
+
+        assertThat(store.messagesOf(conversation.id())).containsExactly(message);
+    }
+}
