@@ -24,6 +24,7 @@ public class FakeConversationStore implements ConversationStore {
 
     private final Map<String, OutboundReply> idempotentReplies = new ConcurrentHashMap<>();
     private final Map<String, Contact> contactsByKey = new ConcurrentHashMap<>();
+    private final Map<ContactId, Contact> contactsById = new ConcurrentHashMap<>();
     private final Map<String, ConversationId> conversationIdByContact = new ConcurrentHashMap<>();
     private final Map<ConversationId, Conversation> conversations = new ConcurrentHashMap<>();
     private final Map<ConversationId, List<InboundMessage>> messagesByConversation = new ConcurrentHashMap<>();
@@ -41,12 +42,26 @@ public class FakeConversationStore implements ConversationStore {
     @Override
     public Contact findOrCreateContact(BotId botId, ContactRef contactRef) {
         String key = botId.value() + "|" + contactRef.externalId();
-        return contactsByKey.computeIfAbsent(key, ignored -> new Contact(
+        Contact contact = contactsByKey.computeIfAbsent(key, ignored -> new Contact(
                 new ContactId(contactRef.externalId()),
                 contactRef.externalId(),
                 contactRef.phone(),
                 contactRef.name(),
                 false));
+        contactsById.put(contact.id(), contact);
+        return contact;
+    }
+
+    @Override
+    public Optional<Contact> findContactById(ContactId id) {
+        return Optional.ofNullable(contactsById.get(id));
+    }
+
+    @Override
+    public Contact save(Contact contact) {
+        contactsById.put(contact.id(), contact);
+        contactsByKey.replaceAll((key, value) -> value.id().equals(contact.id()) ? contact : value);
+        return contact;
     }
 
     @Override
