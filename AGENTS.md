@@ -58,6 +58,7 @@ Java 25, Spring Boot 4.x, Spring AI 2.x (somente em `atendente-adapters`), Sprin
 
 ## Testes
 
+- **TDD**: para código novo no core (casos de uso, políticas, pipeline), escreva o teste antes da implementação — vermelho, verde, refatora. Portas e adaptadores que exigem integração real (Postgres, provedor de IA) podem ter o teste de contrato escrito primeiro e a implementação logo depois, quando o ciclo red/green por commit não for praticável.
 - Core: JUnit 5 + AssertJ com fakes (sem Spring, sem rede, sem banco).
 - Adaptadores de persistência: Testcontainers com a imagem `pgvector/pgvector`.
 - Conversas: golden tests em YAML usando `FakeLlm`.
