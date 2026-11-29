@@ -2,6 +2,7 @@ package io.sector7.bailey.core.port;
 
 import io.sector7.bailey.core.domain.BotId;
 import io.sector7.bailey.core.domain.Contact;
+import io.sector7.bailey.core.domain.ContactId;
 import io.sector7.bailey.core.domain.ContactRef;
 import io.sector7.bailey.core.domain.Conversation;
 import io.sector7.bailey.core.domain.ConversationId;
@@ -23,6 +24,11 @@ public interface ConversationStore {
     void recordIdempotentReply(BotId botId, SourceRef source, String messageId, OutboundReply reply);
 
     Contact findOrCreateContact(BotId botId, ContactRef contactRef);
+
+    Optional<Contact> findContactById(ContactId id);
+
+    /** Upsert simples; Contact nao tem versionamento otimista (ao contrario de Conversation). */
+    Contact save(Contact contact);
 
     Conversation findOrCreateConversation(BotId botId, Contact contact, SourceRef source);
 

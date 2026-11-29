@@ -66,6 +66,21 @@ class FakeConversationStoreTest {
     }
 
     @Test
+    void findContactByIdReturnsEmptyWhenUnknown() {
+        assertThat(store.findContactById(new io.sector7.bailey.core.domain.ContactId("unknown"))).isEmpty();
+    }
+
+    @Test
+    void saveContactPersistsChangesVisibleByIdAndByFindOrCreate() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+
+        store.save(contact.withOptedOut(true));
+
+        assertThat(store.findContactById(contact.id())).hasValueSatisfying(c -> assertThat(c.optedOut()).isTrue());
+        assertThat(store.findOrCreateContact(botId, contactRef).optedOut()).isTrue();
+    }
+
+    @Test
     void findOrCreateConversationCreatesOnFirstCallAndReusesOnSecond() {
         Contact contact = store.findOrCreateContact(botId, contactRef);
 

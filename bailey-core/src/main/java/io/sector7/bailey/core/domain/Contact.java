@@ -19,4 +19,8 @@ public record Contact(
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(externalId, "externalId");
     }
+
+    public Contact withOptedOut(boolean optedOut) {
+        return new Contact(id, externalId, phone, name, optedOut);
+    }
 }
