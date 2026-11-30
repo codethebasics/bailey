@@ -1,0 +1,174 @@
+package io.sector7.bailey.core.pipeline;
+
+import io.sector7.bailey.core.domain.BotId;
+import io.sector7.bailey.core.domain.Contact;
+import io.sector7.bailey.core.domain.ContactRef;
+import io.sector7.bailey.core.domain.Conversation;
+import io.sector7.bailey.core.domain.ConversationState;
+import io.sector7.bailey.core.domain.HandoffReason;
+import io.sector7.bailey.core.domain.InboundMessage;
+import io.sector7.bailey.core.domain.MessageType;
+import io.sector7.bailey.core.domain.OffHoursBehavior;
+import io.sector7.bailey.core.domain.OutboundReply;
+import io.sector7.bailey.core.domain.ReplyPart;
+import io.sector7.bailey.core.domain.SourceRef;
+import io.sector7.bailey.core.port.KnowledgeChunk;
+import io.sector7.bailey.core.port.LlmResponse;
+import org.junit.jupiter.api.Test;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class HandleInboundMessageTest {
+
+    private final InMemoryConversationStore store = new InMemoryConversationStore();
+    private final ScriptedLlm llm = new ScriptedLlm();
+    private final StaticKnowledgePort knowledge = new StaticKnowledgePort();
+    private final InMemoryHandoffPort handoffPort = new InMemoryHandoffPort();
+    private final InMemoryEventPublisher events = new InMemoryEventPublisher();
+    private final CountingTransactionRunner tx = new CountingTransactionRunner();
+    private final Clock clock = Clock.fixed(Instant.parse("2026-11-30T12:00:00Z"), ZoneOffset.UTC);
+
+    private final Ingest ingest = new Ingest(store);
+    private final Policies policies = new Policies(store);
+    private final Agent agent = new Agent(llm, knowledge);
+    private final Guardrails guardrails = new Guardrails();
+    private final Dispatcher dispatcher = new Dispatcher(store, handoffPort, events, tx, clock);
+
+    private final HandleInboundMessage handler =
+            new HandleInboundMessage(ingest, policies, agent, guardrails, dispatcher, clock);
+
+    private final BotId botId = new BotId("clinica-sorriso");
+    private final SourceRef source = new SourceRef("http", null, "n8n-exec-1");
+    private final ContactRef contactRef = new ContactRef("5561999990000", null, "Ana");
+
+    private BotConfig.Builder baseConfig() {
+        return BotConfig.builder()
+                .systemPrompt("Voce atende a Clinica Sorriso.")
+                .strictKnowledge(true)
+                .knowledgeTopK(5)
+                .knowledgeMinScore(0.75)
+                .tools(List.of())
+                .maxToolIterations(2)
+                .outputJsonSchema("{}")
+                .guardrailLimits(new GuardrailLimits(3, 200, 0.6))
+                .handoffKeywords(Set.of("atendente"));
+    }
+
+    private InboundMessage message(String id, String text) {
+        return new InboundMessage(id, botId, source, contactRef, null,
+                MessageType.TEXT, text, null, Instant.parse("2026-11-30T12:00:00Z"), java.util.Map.of());
+    }
+
+    @Test
+    void duplicateMessageReturnsThePreviousReplyWithoutTouchingTheRestOfThePipeline() {
+        OutboundReply previous = new OutboundReply(
+                io.sector7.bailey.core.domain.ConversationId.newId(), List.of(new ReplyPart.Text("ja respondi")), null, List.of());
+        store.recordIdempotentReply(botId, source, "msg-1", previous);
+
+        Optional<OutboundReply> result = handler.handle(message("msg-1", "oi"), "trace-1", baseConfig().build());
+
+        assertThat(result).contains(previous);
+        assertThat(llm.callCount()).isZero();
+        assertThat(tx.invocations()).isZero();
+    }
+
+    @Test
+    void humanActiveBlocksSilentlyAndReturnsEmpty() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+        Conversation pending = store.save(conversation.withState(ConversationState.HANDOFF_PENDING));
+        store.save(pending.withState(ConversationState.HUMAN_ACTIVE));
+
+        Optional<OutboundReply> result = handler.handle(message("msg-1", "oi"), "trace-1", baseConfig().build());
+
+        assertThat(result).isEmpty();
+        assertThat(llm.callCount()).isZero();
+    }
+
+    @Test
+    void offHoursNoticeDispatchesCannedMessageWithoutCallingTheAgent() {
+        var closedAllDay = new io.sector7.bailey.core.domain.BusinessHours(
+                ZoneOffset.UTC, java.util.Map.of(), OffHoursBehavior.ANSWER_AND_NOTIFY, "Voltamos as 8h.");
+
+        Optional<OutboundReply> result = handler.handle(
+                message("msg-1", "oi"), "trace-1", baseConfig().businessHours(closedAllDay).build());
+
+        assertThat(result).isPresent();
+        assertThat(result.get().messages()).containsExactly(new ReplyPart.Text("Voltamos as 8h."));
+        assertThat(result.get().handoff()).isNull();
+        assertThat(llm.callCount()).isZero();
+    }
+
+    @Test
+    void transbordoKeywordDispatchesAcknowledgementWithHandoffWithoutCallingTheAgent() {
+        Optional<OutboundReply> result = handler.handle(
+                message("msg-1", "quero falar com atendente"), "trace-1", baseConfig().build());
+
+        assertThat(result).isPresent();
+        assertThat(result.get().handoff().reason()).isEqualTo(HandoffReason.USER_REQUEST);
+        assertThat(llm.callCount()).isZero();
+        assertThat(handoffPort.openedTickets()).hasSize(1);
+    }
+
+    @Test
+    void knowledgeMissDispatchesNaoSeiMessageWithHandoffAndEmitsKbMissEvent() {
+        Optional<OutboundReply> result = handler.handle(
+                message("msg-1", "Vocês atendem sábado?"), "trace-1", baseConfig().build());
+
+        assertThat(result).isPresent();
+        assertThat(result.get().handoff().reason()).isEqualTo(HandoffReason.KB_MISS);
+        assertThat(result.get().events()).extracting(e -> e.type()).contains("kb.miss");
+        assertThat(llm.callCount()).isZero();
+    }
+
+    @Test
+    void approvedAgentResponseIsDispatched() {
+        knowledge.withChunks(List.of(new KnowledgeChunk("doc-1", "Atendemos sabado das 8h as 12h.", 0.9, java.util.Map.of())));
+        llm.willReturn(new LlmResponse(List.of(new ReplyPart.Text("Atendemos sim!")), List.of(), 0.9, null));
+
+        Optional<OutboundReply> result = handler.handle(
+                message("msg-1", "Vocês atendem sábado?"), "trace-1", baseConfig().build());
+
+        assertThat(result).isPresent();
+        assertThat(result.get().messages()).containsExactly(new ReplyPart.Text("Atendemos sim!"));
+        assertThat(result.get().handoff()).isNull();
+        assertThat(llm.callCount()).isEqualTo(1);
+    }
+
+    @Test
+    void guardrailRejectionTriggersOneRetryThenSucceeds() {
+        knowledge.withChunks(List.of(new KnowledgeChunk("doc-1", "info", 0.9, java.util.Map.of())));
+        llm.willReturn(
+                new LlmResponse(List.of(), List.of(), 0.9, null),
+                new LlmResponse(List.of(new ReplyPart.Text("Atendemos sim!")), List.of(), 0.9, null));
+
+        Optional<OutboundReply> result = handler.handle(
+                message("msg-1", "Vocês atendem sábado?"), "trace-1", baseConfig().build());
+
+        assertThat(result).isPresent();
+        assertThat(result.get().messages()).containsExactly(new ReplyPart.Text("Atendemos sim!"));
+        assertThat(result.get().handoff()).isNull();
+        assertThat(llm.callCount()).isEqualTo(2);
+    }
+
+    @Test
+    void guardrailRejectionTwiceFallsBackToASafeMessageWithHandoff() {
+        knowledge.withChunks(List.of(new KnowledgeChunk("doc-1", "info", 0.9, java.util.Map.of())));
+        llm.willReturn(new LlmResponse(List.of(), List.of(), 0.9, null));
+
+        Optional<OutboundReply> result = handler.handle(
+                message("msg-1", "Vocês atendem sábado?"), "trace-1", baseConfig().build());
+
+        assertThat(result).isPresent();
+        assertThat(result.get().handoff().reason()).isEqualTo(HandoffReason.POLICY);
+        assertThat(result.get().messages()).isNotEmpty();
+        assertThat(llm.callCount()).isEqualTo(2);
+    }
+}

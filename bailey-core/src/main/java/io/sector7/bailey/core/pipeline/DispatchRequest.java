@@ -3,6 +3,7 @@ package io.sector7.bailey.core.pipeline;
 import io.sector7.bailey.core.domain.BotId;
 import io.sector7.bailey.core.domain.ContactRef;
 import io.sector7.bailey.core.domain.Conversation;
+import io.sector7.bailey.core.domain.DomainEvent;
 import io.sector7.bailey.core.domain.HandoffDecision;
 import io.sector7.bailey.core.domain.ReplyPart;
 import io.sector7.bailey.core.domain.SourceRef;
@@ -24,7 +25,8 @@ public record DispatchRequest(
         ContactRef contact,
         List<String> recentMessages,
         List<ReplyPart> messages,
-        @Nullable HandoffDecision handoff
+        @Nullable HandoffDecision handoff,
+        List<DomainEvent> additionalEvents
 ) {
 
     public DispatchRequest {
@@ -35,6 +37,7 @@ public record DispatchRequest(
         Objects.requireNonNull(contact, "contact");
         recentMessages = List.copyOf(recentMessages);
         messages = List.copyOf(messages);
+        additionalEvents = List.copyOf(additionalEvents);
     }
 
     public static Builder builder() {
@@ -50,6 +53,7 @@ public record DispatchRequest(
         private List<String> recentMessages = List.of();
         private List<ReplyPart> messages = List.of();
         private @Nullable HandoffDecision handoff;
+        private List<DomainEvent> additionalEvents = List.of();
 
         public Builder botId(BotId botId) {
             this.botId = botId;
@@ -91,8 +95,13 @@ public record DispatchRequest(
             return this;
         }
 
+        public Builder additionalEvents(List<DomainEvent> additionalEvents) {
+            this.additionalEvents = additionalEvents;
+            return this;
+        }
+
         public DispatchRequest build() {
-            return new DispatchRequest(botId, source, messageId, conversation, contact, recentMessages, messages, handoff);
+            return new DispatchRequest(botId, source, messageId, conversation, contact, recentMessages, messages, handoff, additionalEvents);
         }
     }
 }

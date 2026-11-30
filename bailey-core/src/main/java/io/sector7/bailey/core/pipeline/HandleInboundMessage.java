@@ -1,0 +1,149 @@
+package io.sector7.bailey.core.pipeline;
+
+import io.sector7.bailey.core.domain.Contact;
+import io.sector7.bailey.core.domain.Conversation;
+import io.sector7.bailey.core.domain.DomainEvent;
+import io.sector7.bailey.core.domain.HandoffDecision;
+import io.sector7.bailey.core.domain.HandoffReason;
+import io.sector7.bailey.core.domain.InboundMessage;
+import io.sector7.bailey.core.domain.OutboundReply;
+import io.sector7.bailey.core.domain.ReplyPart;
+import io.sector7.bailey.core.port.LlmMessage;
+import io.sector7.bailey.core.port.LlmRole;
+import org.jspecify.annotations.Nullable;
+
+import java.time.Clock;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * Orquestra o pipeline completo (ARCHITECTURE.md secao 6): Ingest -> Policies
+ * -> Agent -> Guardrails -> Dispatcher. Retorna vazio quando a politica
+ * decide silenciar o bot (ex.: HUMAN_ACTIVE) - nao ha nada para despachar.
+ */
+public final class HandleInboundMessage {
+
+    private static final String TRANSBORDO_ACK = "Vou te transferir para um atendente, só um momento.";
+    private static final String NAO_SEI_MESSAGE = "Não tenho essa informação com certeza. Vou te transferir para um atendente.";
+    private static final String SAFE_FALLBACK_MESSAGE = "Desculpa, não consegui te ajudar agora. Vou te transferir para um atendente.";
+
+    private final Ingest ingest;
+    private final Policies policies;
+    private final Agent agent;
+    private final Guardrails guardrails;
+    private final Dispatcher dispatcher;
+    private final Clock clock;
+
+    public HandleInboundMessage(Ingest ingest, Policies policies, Agent agent, Guardrails guardrails,
+                                 Dispatcher dispatcher, Clock clock) {
+        this.ingest = Objects.requireNonNull(ingest, "ingest");
+        this.policies = Objects.requireNonNull(policies, "policies");
+        this.agent = Objects.requireNonNull(agent, "agent");
+        this.guardrails = Objects.requireNonNull(guardrails, "guardrails");
+        this.dispatcher = Objects.requireNonNull(dispatcher, "dispatcher");
+        this.clock = Objects.requireNonNull(clock, "clock");
+    }
+
+    public Optional<OutboundReply> handle(InboundMessage message, String traceId, BotConfig config) {
+        Objects.requireNonNull(message, "message");
+        Objects.requireNonNull(traceId, "traceId");
+        Objects.requireNonNull(config, "config");
+
+        IngestResult ingestResult = ingest.ingest(message, traceId);
+        if (ingestResult instanceof IngestResult.Duplicate duplicate) {
+            return Optional.of(duplicate.previousReply());
+        }
+
+        IngestResult.Accepted accepted = (IngestResult.Accepted) ingestResult;
+        Conversation conversation = accepted.conversation();
+        Contact contact = accepted.contact();
+
+        PolicyDecision policyDecision = policies.evaluate(
+                conversation, message, contact, config.businessHours(), config.handoffKeywords());
+
+        return switch (policyDecision) {
+            case PolicyDecision.BlockSilently blocked -> Optional.empty();
+            case PolicyDecision.RespondWithNotice notice -> Optional.of(dispatchReply(
+                    message, conversation, List.of(new ReplyPart.Text(notice.notice())), null, List.of()));
+            case PolicyDecision.RequestHandoff requestHandoff -> Optional.of(dispatchReply(
+                    message, conversation, List.of(new ReplyPart.Text(TRANSBORDO_ACK)),
+                    new HandoffDecision(requestHandoff.reason(), requestHandoff.summary(), null), List.of()));
+            case PolicyDecision.Continue ignored -> Optional.of(runAgent(message, conversation, config, 0));
+        };
+    }
+
+    private OutboundReply runAgent(InboundMessage message, Conversation conversation, BotConfig config, int retryCount) {
+        AgentRequest request = buildAgentRequest(message, conversation, config, retryCount > 0);
+        AgentResult result = agent.generate(request);
+        return handleAgentResult(result, message, conversation, config, retryCount);
+    }
+
+    private OutboundReply handleAgentResult(
+            AgentResult result, InboundMessage message, Conversation conversation, BotConfig config, int retryCount) {
+        if (result instanceof AgentResult.KnowledgeMiss miss) {
+            DomainEvent kbMiss = new DomainEvent(UUID.randomUUID(), "kb.miss", clock.instant(),
+                    message.botId(), conversation.id(), Map.of("question", miss.question()));
+            HandoffDecision handoff = new HandoffDecision(
+                    HandoffReason.KB_MISS, "Sem evidencia na base para: " + miss.question(), null);
+            return dispatchReply(message, conversation, List.of(new ReplyPart.Text(NAO_SEI_MESSAGE)), handoff, List.of(kbMiss));
+        }
+
+        AgentResult.Responded responded = (AgentResult.Responded) result;
+        GuardrailResult guardrailResult = guardrails.evaluate(responded, config.strictKnowledge(), config.guardrailLimits());
+
+        if (guardrailResult instanceof GuardrailResult.Approved approved) {
+            return dispatchReply(message, conversation, approved.messages(), responded.handoff(), List.of());
+        }
+
+        GuardrailResult.Rejected rejected = (GuardrailResult.Rejected) guardrailResult;
+        if (retryCount == 0) {
+            return runAgent(message, conversation, config, retryCount + 1);
+        }
+
+        HandoffDecision fallbackHandoff = new HandoffDecision(
+                HandoffReason.POLICY, "Guardrails rejeitou a resposta duas vezes: " + rejected.reason(), null);
+        return dispatchReply(message, conversation, List.of(new ReplyPart.Text(SAFE_FALLBACK_MESSAGE)), fallbackHandoff, List.of());
+    }
+
+    private OutboundReply dispatchReply(
+            InboundMessage message, Conversation conversation, List<ReplyPart> messages,
+            @Nullable HandoffDecision handoff, List<DomainEvent> additionalEvents) {
+        return dispatcher.dispatch(DispatchRequest.builder()
+                .botId(message.botId())
+                .source(message.source())
+                .messageId(message.id())
+                .conversation(conversation)
+                .contact(message.contact())
+                .recentMessages(List.of())
+                .messages(messages)
+                .handoff(handoff)
+                .additionalEvents(additionalEvents)
+                .build());
+    }
+
+    private AgentRequest buildAgentRequest(InboundMessage message, Conversation conversation, BotConfig config, boolean corrective) {
+        List<LlmMessage> history = new ArrayList<>();
+        if (corrective) {
+            history.add(new LlmMessage(LlmRole.SYSTEM,
+                    "A resposta anterior foi rejeitada pelos guardrails. Responda novamente respeitando os "
+                            + "limites de tamanho e quantidade de mensagens e, sem evidencia suficiente na base, diga que nao sabe."));
+        }
+        return AgentRequest.builder()
+                .botId(message.botId())
+                .conversationId(conversation.id())
+                .systemPrompt(config.systemPrompt())
+                .history(history)
+                .userMessage(message.text())
+                .strictKnowledge(config.strictKnowledge())
+                .knowledgeTopK(config.knowledgeTopK())
+                .knowledgeMinScore(config.knowledgeMinScore())
+                .tools(config.tools())
+                .maxToolIterations(config.maxToolIterations())
+                .outputJsonSchema(config.outputJsonSchema())
+                .build();
+    }
+}
