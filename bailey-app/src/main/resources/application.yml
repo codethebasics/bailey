@@ -55,3 +55,9 @@ bailey:
       - atendente
       - humano
       - pessoa
+  # Rate limit por chave de API (ARCHITECTURE.md secao 9) - token bucket em
+  # memoria, um por chave. Suficiente para M1 (instancia unica); escalar
+  # horizontalmente exigiria um backend compartilhado (Redis), nao feito agora.
+  rate-limit:
+    capacity: 60
+    refill-period: PT1M
