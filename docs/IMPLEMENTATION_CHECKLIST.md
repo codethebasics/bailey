@@ -75,7 +75,7 @@ resumos diferentes.
       desta rodada é só o modo cérebro (M1); o envio por `ChannelPort`
       (modo canal) fica para quando o canal WhatsApp existir (M2) — ver
       histórico abaixo.
-- [ ] Caso de uso `HandleInboundMessage` orquestrando o pipeline completo
+- [x] Caso de uso `HandleInboundMessage` orquestrando o pipeline completo
       (Ingest → Policies → Agent → Guardrails → Dispatcher) —
       `feature/handle-inbound-message`
 - [ ] Buffer/debounce (pode ficar para M2 — não é estrito para M1 com canal
@@ -311,6 +311,30 @@ código sem depender da sessão de chat que o gerou.
   implementado. Quando o canal WhatsApp existir (M2), decidir se isso entra
   no próprio `Dispatcher` ou numa camada acima dele que sabe escolher o
   `ChannelPort` certo pelo `source.kind()`.
+
+### `feature/handle-inbound-message`
+
+- **Motivo:** cada passo do pipeline (`Ingest`, `Policies`, `Agent`,
+  `Guardrails`, `Dispatcher`) funcionava isoladamente, mas nada os ligava —
+  não havia como processar uma mensagem de ponta a ponta, nem decidir o
+  que fazer quando a política bloqueia silenciosamente, quando a KB não
+  tem evidência, ou quando os guardrails rejeitam a resposta do LLM.
+- **Resolve:** adiciona `HandleInboundMessage`/`BotConfig` em
+  `io.sector7.bailey.core.pipeline`. Orquestra: `Ingest` (retorna a
+  resposta anterior direto se for duplicata) → `Policies` (decide entre
+  silenciar, responder com aviso de horário, pedir transbordo por
+  palavra-chave, ou seguir) → `Agent` (se KB sem evidência, despacha
+  "não sei" + transbordo + evento `kb.miss`, sem chamar o LLM de novo) →
+  `Guardrails` (se rejeitar, **uma única retentativa** com instrução
+  corretiva no histórico; se rejeitar de novo, resposta segura padrão +
+  transbordo, nunca duas retentativas) → `Dispatcher`. `BotConfig` reúne o
+  que cada passo precisa (persona, modo estrito, limites de KB, tools,
+  limites dos guardrails, horário de atendimento, palavras-chave de
+  transbordo) — é o primeiro lugar que junta essas configurações num só
+  objeto; ainda não existe carregamento de bot a partir de YAML/banco.
+  `DispatchRequest` ganhou `additionalEvents` (visto necessário aqui: o
+  `kb.miss` precisa ser publicado dentro da mesma transação do
+  `Dispatcher`, não fora dela). Coberto por TDD.
 
 ### Migração do documento para dentro do repositório
 

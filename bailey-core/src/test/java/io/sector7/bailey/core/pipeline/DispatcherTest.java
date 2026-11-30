@@ -5,6 +5,7 @@ import io.sector7.bailey.core.domain.Contact;
 import io.sector7.bailey.core.domain.ContactRef;
 import io.sector7.bailey.core.domain.Conversation;
 import io.sector7.bailey.core.domain.ConversationState;
+import io.sector7.bailey.core.domain.DomainEvent;
 import io.sector7.bailey.core.domain.HandoffDecision;
 import io.sector7.bailey.core.domain.HandoffReason;
 import io.sector7.bailey.core.domain.OutboundReply;
@@ -16,6 +17,8 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -103,6 +106,19 @@ class DispatcherTest {
         dispatcher.dispatch(baseRequest(conversation).build());
 
         assertThat(tx.invocations()).isEqualTo(1);
+    }
+
+    @Test
+    void additionalEventsAreEmittedAndPublishedAlongsideTheStandardOnes() {
+        Conversation conversation = newConversation();
+        DomainEvent kbMiss = new DomainEvent(UUID.randomUUID(), "kb.miss", clock.instant(), botId, conversation.id(), Map.of());
+
+        OutboundReply reply = dispatcher.dispatch(baseRequest(conversation).additionalEvents(List.of(kbMiss)).build());
+
+        assertThat(reply.events()).contains(kbMiss);
+        assertThat(events.publishedEvents()).contains(kbMiss);
+        assertThat(events.publishedEvents()).extracting(e -> e.type())
+                .containsExactlyInAnyOrder("reply.generated", "kb.miss");
     }
 
     @Test

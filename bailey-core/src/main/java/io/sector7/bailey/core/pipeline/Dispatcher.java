@@ -62,6 +62,7 @@ public final class Dispatcher {
             }
 
             emitted.add(domainEvent("reply.generated", conversation, Map.of("message_count", request.messages().size())));
+            emitted.addAll(request.additionalEvents());
 
             OutboundReply reply = new OutboundReply(conversation.id(), request.messages(), handoff, emitted);
 
