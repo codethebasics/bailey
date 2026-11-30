@@ -11,7 +11,16 @@
                  feature/observability-logging). -->
             <decorator class="net.logstash.logback.mask.MaskingJsonGeneratorDecorator">
                 <valueMask>
-                    <value>\d{8,15}</value>
+                    <!-- (?<!\.\d{0,20}) exclui os digitos fracionarios de um timestamp
+                         ISO-8601 (ex. "22:36:55.123456789Z") - sem isso, qualquer run de
+                         digitos depois de um ponto decimal tambem era mascarado, apagando
+                         o horario de todo log (achado validando docker-compose de ponta a
+                         ponta - so se manifesta com relogios de alta resolucao, ex.
+                         Linux/container; nao reproduz no Windows local). Minimo 10 digitos
+                         (nao 8): telefone BR nunca tem menos que isso, e 10 consecutivos
+                         bate por acaso num segmento hexadecimal de UUID (traceId/
+                         conversationId) com bem menos frequencia que 8.  -->
+                    <value>(?&lt;!\.\d{0,20})\d{10,15}</value>
                     <mask>***TELEFONE***</mask>
                 </valueMask>
                 <valueMask>
