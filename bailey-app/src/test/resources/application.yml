@@ -15,3 +15,17 @@ spring:
     driver-class-name: org.h2.Driver
   flyway:
     enabled: false
+
+bailey:
+  bot:
+    id: exemplo
+    system-prompt: "Bot de teste."
+    knowledge:
+      strict: true
+      top-k: 5
+      min-score: 0.75
+    guardrails:
+      max-messages: 3
+      max-message-length: 600
+      min-confidence-when-strict: 0.6
+    max-tool-iterations: 2
