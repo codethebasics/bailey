@@ -14,6 +14,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 
 class HttpChannelAdapterTest {
 
@@ -57,11 +58,14 @@ class HttpChannelAdapterTest {
         assertThat(message.type()).isEqualTo(MessageType.TEXT);
         assertThat(message.text()).isEqualTo("Vocês atendem sábado?");
         assertThat(message.timestamp()).isEqualTo(Instant.parse("2026-11-29T14:02:11Z"));
-        assertThat(message.metadata()).containsEntry("origem", "n8n").containsEntry("lead_id", "crm-552");
+        assertThat(message.metadata())
+                .containsEntry("origem", "n8n")
+                .containsEntry("lead_id", "crm-552")
+                .containsEntry("reply_mode", "sync");
     }
 
     @Test
-    void parseWebhookDefaultsMetadataToEmptyMapWhenAbsent() {
+    void parseWebhookDefaultsMetadataToJustReplyModeWhenAbsent() {
         String json = """
                 {
                   "bot_id": "clinica-sorriso",
@@ -73,7 +77,22 @@ class HttpChannelAdapterTest {
 
         List<InboundMessage> messages = adapter.parseWebhook(requestWithBody(json));
 
-        assertThat(messages.get(0).metadata()).isEmpty();
+        assertThat(messages.get(0).metadata()).containsOnly(entry("reply_mode", "sync"));
+    }
+
+    @Test
+    void parseWebhookDefaultsReplyModeToSyncWhenAbsent() {
+        String json = """
+                {
+                  "bot_id": "clinica-sorriso",
+                  "contact": { "external_id": "5561999990000" },
+                  "message": { "id": "msg-1", "type": "text", "text": "oi", "timestamp": "2026-11-29T14:02:11Z" }
+                }
+                """;
+
+        List<InboundMessage> messages = adapter.parseWebhook(requestWithBody(json));
+
+        assertThat(messages.get(0).metadata()).containsEntry("reply_mode", "sync");
     }
 
     @Test
