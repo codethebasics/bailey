@@ -9,13 +9,41 @@ spring:
     # ARCHITECTURE.md secao 9, feature/api-problem-details.
     problemdetails:
       enabled: true
+  # AGENTS.md regra 11: segredos so por variavel de ambiente, nunca em texto
+  # aqui. url/username tem um default de dev local; password nao tem
+  # default de proposito - falha rapido se esquecerem de configurar.
   datasource:
-    url: jdbc:postgresql://localhost:5432/bailey
-    username: bailey
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/bailey}
+    username: ${DB_USERNAME:bailey}
     password: ${DB_PASSWORD}
   flyway:
     enabled: true
     locations: classpath:db/migration
+  autoconfigure:
+    exclude:
+      # So usamos OpenAI para embeddings (pgvector - Anthropic nao tem API
+      # de embeddings propria); chat/audio/imagem/moderacao dele nao sao
+      # usados e nao devem exigir OPENAI_API_KEY nem instanciar nada.
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration
+      # JobScheduler (db-scheduler) ainda nao tem adapter em M1 (ver
+      # IMPLEMENTATION_CHECKLIST.md) - nao ha tabela scheduled_tasks nas
+      # migracoes; nao deixar o autoconfig tentar usa-la.
+      - com.github.kagkarlsson.scheduler.boot.autoconfigure.DbSchedulerAutoConfiguration
+  ai:
+    anthropic:
+      api-key: ${ANTHROPIC_API_KEY}
+    openai:
+      api-key: ${OPENAI_API_KEY}
+    vectorstore:
+      pgvector:
+        # AGENTS.md regra 13: mudanca de schema so por migracao Flyway
+        # (V2__pgvector_schema.sql) - explicito aqui para nao depender do
+        # default da biblioteca.
+        initialize-schema: false
 
 management:
   endpoints:
