@@ -87,7 +87,7 @@ resumos diferentes.
 - [x] Migração Flyway inicial: `bots`, `contacts`, `conversations`,
       `messages`, `idempotency_keys` — `feature/flyway-initial-schema`
       (feita antes do adapter abaixo: o adapter precisa das tabelas existirem)
-- [ ] `ConversationStore` via Postgres (`JdbcClient`) —
+- [x] `ConversationStore` via Postgres (`JdbcClient`) —
       `feature/adapter-postgres-store`
 - [ ] `LlmPort` via Anthropic (Spring AI) — `feature/adapter-llm-anthropic`
 - [ ] `KnowledgePort` via pgvector — `feature/adapter-knowledge-pgvector`
@@ -356,6 +356,35 @@ código sem depender da sessão de chat que o gerou.
   Postgres real via Testcontainers: aplica sem erro, aceita um
   INSERT válido encadeando as 5 tabelas, e rejeita (violação de FK) uma
   conversa referenciando bot/contato inexistentes.
+
+### `feature/adapter-postgres-store`
+
+- **Motivo:** o core só tinha fakes/dublês em memória de
+  `ConversationStore`; sem uma implementação real, nada do que já foi
+  construído (Ingest, Policies, Dispatcher) sobrevivia a um restart da
+  aplicação — e `OutboundReply` guarda `ReplyPart` (sealed, com 5
+  variantes), que não dá para simplesmente anotar com Jackson sem violar
+  a regra 1 do `AGENTS.md` (core só depende de JDK/JSpecify).
+- **Resolve:** adiciona `PostgresConversationStore` (implementa todos os
+  métodos de `ConversationStore` com `JdbcClient`, SQL explícito) e
+  `OutboundReplyJsonCodec` em `bailey-adapters` (pacote
+  `adapters.store.postgres`). O codec traduz `OutboundReply`/`ReplyPart`
+  (todas as 5 variantes: `Text`, `Buttons`, `ListMenu`, `Template`,
+  `Media`) para JSON manualmente — sem anotação nenhuma nos tipos do
+  core — e faz o caminho inverso na leitura. `PostgresConversationStoreTest`
+  (em `bailey-app`, não em `bailey-adapters` — só `bailey-app` tem acesso
+  tanto ao adapter quanto à migração Flyway no mesmo classpath, ver nota
+  abaixo) roda a mesma suíte de cenários do `FakeConversationStoreTest`
+  contra um Postgres real via Testcontainers, incluindo o round-trip
+  completo de todas as variantes de `ReplyPart` e o conflito de
+  versionamento otimista.
+- **Nota (aprendida na hora, não repetir):** uma classe de teste chamada
+  `*IT` (convenção do Failsafe) é **ignorada silenciosamente** pelo
+  Surefire no `mvn test` padrão — só roda se você pedir
+  `-Dtest=NomeDaClasse` explicitamente. Sem `maven-failsafe-plugin`
+  configurado neste projeto, todo teste (unitário ou de integração com
+  Testcontainers) precisa terminar em `Test`/`Tests` para entrar
+  automaticamente no `./mvnw verify`.
 
 ### Migração do documento para dentro do repositório
 
