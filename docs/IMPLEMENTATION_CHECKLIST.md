@@ -124,7 +124,7 @@ resumos diferentes.
       permitidos) — `feature/security-api-key`
 - [x] Tabela `api_keys` + migração Flyway — `feature/flyway-api-keys`
 - [x] Rate limit por chave (Bucket4j) — `feature/api-rate-limit`
-- [ ] Erros no padrão RFC 9457 (`ProblemDetail`) —
+- [x] Erros no padrão RFC 9457 (`ProblemDetail`) —
       `feature/api-problem-details`
 - [ ] Logging estruturado real: MDC (`traceId`, `botId`, `conversationId`) +
       mascaramento de PII no Logback — `feature/observability-logging`
@@ -687,6 +687,33 @@ código sem depender da sessão de chat que o gerou.
   única instância. Escalar horizontalmente exigiria um backend
   compartilhado (Redis, que o Bucket4j também suporta), fora do escopo
   de M1.
+
+### `feature/api-problem-details`
+
+- **Motivo:** o único erro padronizado até aqui era `ValidationException`
+  (tratado dentro do próprio `MessagesController`); qualquer outra falha
+  do core (conflito de versão, timeout do LLM, erro de configuração)
+  vazava como um 500 genérico do Spring, sem forma previsível de o
+  cliente (ex.: n8n) distinguir "tente de novo" de "não tente de novo".
+- **Resolve:**
+  - `ApiExceptionHandler` (`@RestControllerAdvice`, `bailey-app/web`)
+    centraliza o mapeamento de `bailey-core/port` para HTTP: `
+    ValidationException` → 400, `OptimisticLockException` → 409 (conflito
+    de concorrência), `TransientException` → 503 (seguro retentar),
+    `PermanentException` → 502 (dependência externa, retentar não
+    ajuda). Fica fora de `MessagesController` de propósito — vale para
+    qualquer controller futuro que lance os mesmos erros.
+  - `spring.mvc.problemdetails.enabled: true` (`application.yml`,
+    produção e teste) faz até os erros de framework (404, 405 etc.)
+    saírem como `application/problem+json`, não só os nossos.
+  - `ApiExceptionHandlerTest` prova o mapeamento isoladamente (sem
+    MVC); `MessagesControllerTest` ganhou 4 cenários novos (conflito,
+    falha transitória, falha permanente, `405` em método não suportado)
+    provando que a cadeia real do Spring MVC entrega o status e o
+    content-type certos.
+- **Escopo adiado (deliberado):** nenhum `type` (URI) customizado por
+  erro — RFC 9457 permite omitir (`about:blank` por padrão) e não há
+  ainda um catálogo de erros documentado para justificar inventar URIs.
 
 ### Migração do documento para dentro do repositório
 

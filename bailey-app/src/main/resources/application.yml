@@ -4,6 +4,11 @@ spring:
   threads:
     virtual:
       enabled: true
+  mvc:
+    # Erros do framework (404, 405 etc.) tambem saem como RFC 9457 -
+    # ARCHITECTURE.md secao 9, feature/api-problem-details.
+    problemdetails:
+      enabled: true
   datasource:
     url: jdbc:postgresql://localhost:5432/bailey
     username: bailey

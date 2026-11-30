@@ -10,12 +10,9 @@ import io.sector7.bailey.core.pipeline.BotConfig;
 import io.sector7.bailey.core.pipeline.HandleInboundMessage;
 import io.sector7.bailey.core.port.ChannelPort;
 import io.sector7.bailey.core.port.RawRequest;
-import io.sector7.bailey.core.port.ValidationException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -67,14 +64,6 @@ public class MessagesController {
         Optional<OutboundReply> reply = handleInboundMessage.handle(message, traceId, botConfig);
 
         return ResponseEntity.ok(toResponseBody(reply));
-    }
-
-    @ExceptionHandler(ValidationException.class)
-    public ProblemDetail handleValidationException(ValidationException e) {
-        ProblemDetail problem = ProblemDetail.forStatus(HttpStatus.BAD_REQUEST);
-        problem.setTitle("Requisicao invalida");
-        problem.setDetail(e.getMessage());
-        return problem;
     }
 
     private static Map<String, Object> toResponseBody(Optional<OutboundReply> reply) {
