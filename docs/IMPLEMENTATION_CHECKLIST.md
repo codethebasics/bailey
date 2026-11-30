@@ -67,7 +67,7 @@ resumos diferentes.
 - [x] **Agent**: monta contexto (persona + histórico + KB + tools), chama
       `LlmPort`, loop de ferramentas com limite de iterações, modo estrito de
       KB — `feature/pipeline-agent`
-- [ ] **Guardrails**: valida schema de saída, bloqueia afirmação factual sem
+- [x] **Guardrails**: valida schema de saída, bloqueia afirmação factual sem
       evidência, limita tamanho/quantidade de mensagens, retry com instrução
       corretiva — `feature/pipeline-guardrails`
 - [ ] **Dispatcher**: persiste resposta, decide canal vs. cérebro, executa
@@ -269,6 +269,23 @@ código sem depender da sessão de chat que o gerou.
   `requiresConfirmation() == true`. Coberto por TDD, com dublês locais
   (`ScriptedLlm`, `StaticKnowledgePort`, `StubTool`) pela mesma razão de
   `feature/pipeline-ingest` (evitar ciclo com `bailey-test-support`).
+
+### `feature/pipeline-guardrails`
+
+- **Motivo:** o `Agent` confia no sinal de confiança e na estrutura que o
+  LLM devolve, mas nada impedia uma resposta vazia, uma enxurrada de
+  mensagens, um texto longo demais para o canal, ou uma afirmação de baixa
+  confiança passando direto quando o bot deveria estar em modo estrito —
+  tudo isso precisa ser pego antes do Dispatcher enviar algo ao contato.
+- **Resolve:** adiciona `Guardrails`/`GuardrailLimits`/`GuardrailResult`
+  (`Approved` / `Rejected`) em `io.sector7.bailey.core.pipeline`. Valida,
+  sobre a saída já tipada do Agent (`AgentResult.Responded`): mensagem não
+  vazia, quantidade e tamanho dentro do limite configurado, e confiança
+  mínima quando em modo estrito (proxy para "afirmação factual sem
+  evidência suficiente" — o core não faz fact-checking semântico). Não
+  decide o que fazer com uma rejeição (retry corretivo ou resposta segura
+  + transbordo) — isso cabe a quem orquestra o pipeline
+  (`HandleInboundMessage`, próximo item). Coberto por TDD.
 
 ### Migração do documento para dentro do repositório
 
