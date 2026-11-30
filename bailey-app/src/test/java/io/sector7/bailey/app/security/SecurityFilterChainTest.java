@@ -27,6 +27,7 @@ import java.util.Optional;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -53,6 +54,15 @@ class SecurityFilterChainTest {
 
     @MockitoBean
     private HandleInboundMessage handleInboundMessage;
+
+    @Test
+    void allowsActuatorHealthWithoutAnApiKey() throws Exception {
+        // bug real, achado validando docker-compose de ponta a ponta: sem isso, uma
+        // sonda de health-check de orquestrador (Docker, Kubernetes) sempre ve 401 e
+        // pode ficar reiniciando a aplicacao em loop achando que ela esta de pe.
+        mockMvc.perform(get("/actuator/health"))
+                .andExpect(status().isOk());
+    }
 
     @Test
     void rejectsTheRequestWithoutAnAuthorizationHeader() throws Exception {

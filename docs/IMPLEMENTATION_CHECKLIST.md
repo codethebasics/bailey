@@ -130,7 +130,7 @@ resumos diferentes.
       mascaramento de PII no Logback — `feature/observability-logging`
 - [x] `application.yml` de produção (datasource real, segredos via env) —
       `feature/infra-datasource-config`
-- [ ] Validar `docker-compose` local de ponta a ponta —
+- [x] Validar `docker-compose` local de ponta a ponta —
       `feature/infra-docker-validation`
 
 ## 5. Entrega do marco M1 (Cérebro)
@@ -798,6 +798,60 @@ código sem depender da sessão de chat que o gerou.
     (`YamlPropertySourceLoader`, não uma cópia/reimplementação) e prova:
     nenhum segredo literal, defaults de dev corretos, exclusões certas e
     o flag do pgvector desligado.
+
+### `feature/infra-docker-validation`
+
+- **Motivo:** nenhum teste automatizado sobe a aplicação real via
+  `docker compose` — só rodando de verdade (imagem construída do zero,
+  Postgres fresco, HTTP real) é que lacunas de "cola" entre as peças
+  (todas já testadas isoladamente) aparecem. Apareceram três, nenhuma
+  coberta por teste nenhum antes disso.
+- **Resolve (3 bugs reais, confirmados rodando o stack, não hipotéticos):**
+  1. **Flyway nunca migrava nada em produção.** Spring Boot 4 moveu a
+     autoconfiguração do Flyway de `spring-boot-autoconfigure` para o
+     módulo dedicado `spring-boot-starter-flyway` — só `flyway-core` no
+     classpath compila e sobe normal, mas nenhuma migração roda,
+     *silenciosamente, sem erro nenhum* (confirmado com o relatório de
+     condition evaluation do próprio Spring Boot: `FlywayAutoConfiguration`
+     nem aparecia entre os candidatos avaliados). Nenhum teste existente
+     pegava isso porque todos ou desligam o Flyway (`application.yml` de
+     teste) ou chamam a API do Flyway direto, pulando a autoconfiguração
+     do Spring Boot. `FlywayAutoConfigurationTest` (novo) fecha essa
+     lacuna: sobe o contexto Spring de verdade contra um Postgres real
+     (Testcontainers) e prova que `flyway_schema_history` e as 4 tabelas
+     existem *sem nenhuma chamada manual ao Flyway* — exatamente o
+     caminho que a aplicação real percorre.
+  2. **`/actuator/health` exigia API key.** Uma sonda de orquestrador
+     (Docker, Kubernetes) batendo sem credencial sempre veria `401` e
+     reiniciaria a aplicação em loop achando que ela está fora do ar.
+     `SecurityConfiguration` ganhou `permitAll()` para `/actuator/**`
+     (só `health`/`info` são expostos). Novo teste em
+     `SecurityFilterChainTest`.
+  3. **Mascaramento de PII apagava o `@timestamp` de todo log** em
+     relógios de alta resolução (Linux/container — não reproduzia no
+     Windows local, só apareceu rodando o container de verdade): o
+     regex de telefone (`\d{8,15}`) também casava os dígitos fracionários
+     de um timestamp ISO-8601. Corrigido com `(?<!\.\d{0,20})` (exclui
+     dígitos depois de um ponto decimal) e elevando o mínimo para 10
+     dígitos (reduz, sem eliminar, a chance de um segmento de UUID
+     bater por acaso — aceito como limitação conhecida). Novo teste em
+     `LogbackPiiMaskingTest` fabrica o formato do timestamp em vez de
+     depender da resolução real do relógio da máquina.
+  - `docker-compose.yml`: `app` agora passa `ANTHROPIC_API_KEY`/
+    `OPENAI_API_KEY` (sem default, vêm do `.env`/shell de quem roda) e
+    usa `DB_URL`/`DB_USERNAME` em vez de `SPRING_DATASOURCE_*`, para
+    casar com os placeholders introduzidos em
+    `feature/infra-datasource-config`.
+  - Validado manualmente de ponta a ponta: build da imagem, boot limpo,
+    `/actuator/health` público, `POST /v1/messages` sem chave → 401, com
+    chave válida inserida direto no Postgres → passa da autenticação e
+    chega na validação do envelope (400 `ProblemDetail`), confirmando
+    toda a cadeia (filtro de API key, rate limit, controller, pipeline,
+    tratamento de erro) ligada corretamente no container real.
+- **Escopo adiado (deliberado):** não foi testada uma resposta real de
+  IA (exigiria credenciais reais, fora do que essa validação de infra
+  deveria fazer — AGENTS.md reserva isso para testes manuais com
+  `-Plive`).
 
 ### Migração do documento para dentro do repositório
 

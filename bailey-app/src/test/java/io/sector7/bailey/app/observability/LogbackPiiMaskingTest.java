@@ -76,6 +76,21 @@ class LogbackPiiMaskingTest {
     }
 
     @Test
+    void doesNotMaskFractionalSecondsOfAnIsoTimestamp() {
+        // bug real, achado validando docker-compose de ponta a ponta (so aparece com a
+        // resolucao de relogio do Linux/container, nao no Windows local - por isso o
+        // teste fabrica o formato em vez de depender do relogio real da JVM):
+        // \d{8,15} tambem casava os digitos fracionarios de um timestamp ISO-8601
+        // (ex. "...T22:36:55.123456789Z"), apagando o horario de todo log em produção.
+        Logger logger = context.getLogger("pii-masking-test");
+        logger.info("evento em 2026-11-30T22:36:55.123456789Z, telefone={}", "5561999990000");
+
+        String json = capturedOutput.toString(StandardCharsets.UTF_8);
+        assertThat(json).contains("2026-11-30T22:36:55.123456789Z");
+        assertThat(json).doesNotContain("5561999990000").contains("***TELEFONE***");
+    }
+
+    @Test
     void stillIncludesTheMdcFieldsAlongsideTheMaskedMessage() {
         // usa o MDCAdapter deste LoggerContext isolado diretamente - org.slf4j.MDC (estatico)
         // esta ligado ao adapter global da JVM, nao ao de um LoggerContext criado a mao.

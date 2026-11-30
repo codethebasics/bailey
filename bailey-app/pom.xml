@@ -50,9 +50,13 @@
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
 
+        <!-- Spring Boot 4: a autoconfiguracao do Flyway saiu de spring-boot-autoconfigure
+             para o modulo spring-boot-starter-flyway; so flyway-core (sem esse starter)
+             compila e sobe normalmente, mas as migracoes nunca rodam - silenciosamente,
+             sem erro nenhum (achado validando docker-compose de ponta a ponta). -->
         <dependency>
-            <groupId>org.flywaydb</groupId>
-            <artifactId>flyway-core</artifactId>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-flyway</artifactId>
         </dependency>
         <dependency>
             <groupId>org.flywaydb</groupId>

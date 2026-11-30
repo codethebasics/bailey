@@ -20,9 +20,17 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
     environment:
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/bailey
-      SPRING_DATASOURCE_USERNAME: bailey
+      # DB_URL/DB_USERNAME/DB_PASSWORD casam com os placeholders de
+      # application.yml (feature/infra-datasource-config).
+      DB_URL: jdbc:postgresql://postgres:5432/bailey
+      DB_USERNAME: bailey
       DB_PASSWORD: ${DB_PASSWORD:-bailey}
+      # Sem default de proposito (AGENTS.md regra 11) - vêm do .env ou do
+      # shell de quem rodar o compose. Sem eles o app ainda sobe (nada
+      # valida a chave no startup), mas qualquer mensagem real falha ao
+      # chamar o provedor.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy

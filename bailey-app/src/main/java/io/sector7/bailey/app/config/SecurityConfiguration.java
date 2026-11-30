@@ -42,6 +42,9 @@ public class SecurityConfiguration {
                 .formLogin(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
+                        // sondas de orquestrador (Docker, Kubernetes) batem aqui sem credencial;
+                        // so health/info sao expostos (management.endpoints.web.exposure.include).
+                        .requestMatchers("/actuator/**").permitAll()
                         .requestMatchers(org.springframework.http.HttpMethod.POST, "/v1/messages").hasAuthority("messages:write")
                         .anyRequest().authenticated())
                 .exceptionHandling(exceptions -> exceptions
