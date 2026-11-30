@@ -122,7 +122,7 @@ resumos diferentes.
       silenciosamente) — `feature/api-messages-endpoint`
 - [ ] Spring Security: filtro de API key (hash, escopos, `botIds`
       permitidos) — `feature/security-api-key`
-- [ ] Tabela `api_keys` + migração Flyway — `feature/flyway-api-keys`
+- [x] Tabela `api_keys` + migração Flyway — `feature/flyway-api-keys`
 - [ ] Rate limit por chave (Bucket4j) — `feature/api-rate-limit`
 - [ ] Erros no padrão RFC 9457 (`ProblemDetail`) —
       `feature/api-problem-details`
@@ -610,6 +610,22 @@ código sem depender da sessão de chat que o gerou.
   de verdade via `docker-compose` é o próximo item
   (`feature/infra-docker-validation`) — não antecipado aqui para não
   misturar "a fiação está correta" com "o ambiente real funciona".
+
+### `feature/flyway-api-keys`
+
+- **Motivo:** o filtro de Spring Security do próximo item
+  (`feature/security-api-key`) precisa de um lugar para validar a chave
+  recebida no header `Authorization: Bearer`; sem a tabela, não há como
+  avançar.
+- **Resolve:** `V4__api_keys_schema.sql` cria `api_keys` (`id`, `name`,
+  `key_hash` único, `scopes`/`bot_ids` como `text[]`, `created_at`,
+  `last_used_at`, `revoked_at`), conforme ARCHITECTURE.md seções 9 e 15.
+  `scopes`/`bot_ids` ficam como array em vez de tabela de junção porque M1
+  é single-tenant (`feature/bot-config-m1`) — Postgres não tem FK em
+  array, então validar que os valores existem é responsabilidade do
+  adapter que vai consumir essa tabela, não do schema. Teste novo em
+  `FlywayMigrationTest` prova a unicidade de `key_hash` e que
+  `last_used_at`/`revoked_at` nascem nulos.
 
 ### Migração do documento para dentro do repositório
 
