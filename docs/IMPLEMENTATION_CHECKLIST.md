@@ -78,15 +78,17 @@ resumos diferentes.
 - [x] Caso de uso `HandleInboundMessage` orquestrando o pipeline completo
       (Ingest → Policies → Agent → Guardrails → Dispatcher) —
       `feature/handle-inbound-message`
-- [ ] Buffer/debounce (pode ficar para M2 — não é estrito para M1 com canal
-      `http` síncrono) — `feature/pipeline-buffer`
+- [ ] Buffer/debounce — **deliberadamente adiado para M2**, não é estrito
+      para M1 com canal `http` síncrono (o próprio roadmap do `AGENTS.md`
+      só exige buffer a partir de M2/WhatsApp) — `feature/pipeline-buffer`
 
 ## 3. Adapters — infraestrutura concreta
 
+- [x] Migração Flyway inicial: `bots`, `contacts`, `conversations`,
+      `messages`, `idempotency_keys` — `feature/flyway-initial-schema`
+      (feita antes do adapter abaixo: o adapter precisa das tabelas existirem)
 - [ ] `ConversationStore` via Postgres (`JdbcClient`) —
       `feature/adapter-postgres-store`
-- [ ] Migração Flyway inicial: `bots`, `contacts`, `conversations`,
-      `messages`, `idempotency_keys` — `feature/flyway-initial-schema`
 - [ ] `LlmPort` via Anthropic (Spring AI) — `feature/adapter-llm-anthropic`
 - [ ] `KnowledgePort` via pgvector — `feature/adapter-knowledge-pgvector`
 - [ ] `EventPublisher` via outbox Postgres — `feature/adapter-outbox`
@@ -335,6 +337,25 @@ código sem depender da sessão de chat que o gerou.
   `DispatchRequest` ganhou `additionalEvents` (visto necessário aqui: o
   `kb.miss` precisa ser publicado dentro da mesma transação do
   `Dispatcher`, não fora dela). Coberto por TDD.
+
+### `feature/flyway-initial-schema`
+
+- **Motivo:** nenhuma tabela existia ainda; o adapter real de
+  `ConversationStore` (próximo item) não tem como persistir nada sem
+  schema, e `initialize-schema` do `PgVectorStore` fica desligado de
+  propósito (AGENTS.md regra 13) — toda tabela nasce por migração.
+- **Resolve:** adiciona `V1__init_schema.sql` em `bailey-app` com as 5
+  tabelas no escopo deste item: `bots`, `contacts`, `conversations`,
+  `messages`, `idempotency_keys`. Decisão de modelagem relevante:
+  `contacts.id` não é escopado por bot — representa o contato físico
+  (número de WhatsApp), que pode falar com mais de um bot da mesma
+  instância; `conversations` tem `UNIQUE(bot_id, contact_id)` (no máximo
+  uma conversa ativa por par bot+contato, reaproveitada ao reabrir depois
+  de `CLOSED`). FKs de `conversations`/`idempotency_keys` para `bots`
+  garantem integridade. `FlywayMigrationTest` prova a migração contra um
+  Postgres real via Testcontainers: aplica sem erro, aceita um
+  INSERT válido encadeando as 5 tabelas, e rejeita (violação de FK) uma
+  conversa referenciando bot/contato inexistentes.
 
 ### Migração do documento para dentro do repositório
 
