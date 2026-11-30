@@ -126,7 +126,7 @@ resumos diferentes.
 - [x] Rate limit por chave (Bucket4j) — `feature/api-rate-limit`
 - [x] Erros no padrão RFC 9457 (`ProblemDetail`) —
       `feature/api-problem-details`
-- [ ] Logging estruturado real: MDC (`traceId`, `botId`, `conversationId`) +
+- [x] Logging estruturado real: MDC (`traceId`, `botId`, `conversationId`) +
       mascaramento de PII no Logback — `feature/observability-logging`
 - [ ] `application.yml` de produção (datasource real, segredos via env) —
       `feature/infra-datasource-config`
@@ -714,6 +714,54 @@ código sem depender da sessão de chat que o gerou.
 - **Escopo adiado (deliberado):** nenhum `type` (URI) customizado por
   erro — RFC 9457 permite omitir (`about:blank` por padrão) e não há
   ainda um catálogo de erros documentado para justificar inventar URIs.
+
+### `feature/observability-logging`
+
+- **Motivo:** o `logback-spring.xml` já declarava os campos MDC
+  (`traceId`/`botId`/`conversationId`) desde o scaffold inicial, mas nada
+  os preenchia — e os dois únicos logs reais da aplicação (
+  `LoggingHandoffPort`) podiam vazar PII (resumo gerado pelo LLM) sem
+  nenhum controle.
+- **Resolve:**
+  - `ObservabilityFilter` (`OncePerRequestFilter`, registrado com
+    `Ordered.HIGHEST_PRECEDENCE` via `ObservabilityConfiguration` — antes
+    até da cadeia do Spring Security) gera um `traceId` por requisição e
+    põe `traceId`/`botId` no MDC, limpando no `finally` (mesmo se a
+    cadeia lançar). `MessagesController` passou a usar esse `traceId`
+    (via atributo de request) em vez de gerar o seu próprio — unifica o
+    que vai pro log com o que é persistido em `messages.trace_id`.
+  - `conversationId` é preenchido dentro de
+    `PostgresConversationStore.findOrCreateConversation` — é o ponto mais
+    cedo possível no pipeline em que a conversa é conhecida, antes da
+    chamada ao LLM e do handoff, então os logs de todo o resto da
+    requisição já saem correlacionados.
+  - Mascaramento de PII no `logback-spring.xml` via
+    `MaskingJsonGeneratorDecorator` (nativo do
+    `logstash-logback-encoder`, não uma reimplementação nossa): qualquer
+    valor que pareça telefone (8–15 dígitos seguidos) ou e-mail é
+    substituído antes de serializar o JSON — vale pra `message`, args e
+    MDC, não só para os dois logs que existem hoje.
+  - **Pegadinha de configuração XML descoberta e documentada aqui:** o
+    jeito óbvio (`<jsonGeneratorDecorator class="MaskingJsonGeneratorDecorator">`
+    direto sob `<encoder>`) é silenciosamente ignorado pelo Joran
+    ("unknown property") porque esse método só existe no *formatter*
+    interno do encoder, não no encoder em si; o encoder só expõe
+    `addDecorator`, então a tag certa é `<decorator class="...">`. Além
+    disso, `RegexValueMasker` não tem construtor sem argumentos (não é
+    configurável via XML); quem é configurável é
+    `MaskingJsonGeneratorDecorator$ValueMask`, daí `<valueMask><value>
+    regex</value><mask>...</mask></valueMask>`.
+  - `LogbackPiiMaskingTest` carrega o `logback-spring.xml` de verdade
+    (não uma reimplementação em Java) via `JoranConfigurator` e prova a
+    máscara na saída JSON real. Descoberta no caminho: um `LoggerContext`
+    criado manualmente não inicializa um `MDCAdapter` por conta própria
+    (lança NPE ao logar) nem compartilha o adapter estático do
+    `org.slf4j.MDC` — o teste precisa do `context.getMDCAdapter()`
+    próprio, não do `MDC.put` estático.
+- **Escopo adiado (deliberado):** nenhuma tentativa de mascarar nomes
+  (`Contact.name`) — não há um padrão determinístico pra reconhecer um
+  nome próprio por regex sem arriscar mascarar texto legítimo; fica para
+  quando houver um caso concreto de vazamento.
 
 ### Migração do documento para dentro do repositório
 

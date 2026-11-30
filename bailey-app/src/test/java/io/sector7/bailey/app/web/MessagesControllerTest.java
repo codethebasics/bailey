@@ -17,6 +17,7 @@ import io.sector7.bailey.core.port.OptimisticLockException;
 import io.sector7.bailey.core.port.PermanentException;
 import io.sector7.bailey.core.port.TransientException;
 import io.sector7.bailey.core.port.ValidationException;
+import io.sector7.bailey.app.observability.ObservabilityFilter;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -129,6 +130,19 @@ class MessagesControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.detail").value("Campo obrigatorio ausente: bot_id"));
+    }
+
+    @Test
+    void usesTheTraceIdPutByObservabilityFilterWhenPresent() throws Exception {
+        InboundMessage message = messageWithReplyMode("sync");
+        when(httpChannelPort.parseWebhook(any())).thenReturn(List.of(message));
+        when(handleInboundMessage.handle(eq(message), eq("trace-do-filtro"), eq(botConfig))).thenReturn(Optional.empty());
+
+        mockMvc.perform(post("/v1/messages")
+                        .requestAttr(ObservabilityFilter.TRACE_ID_ATTRIBUTE, "trace-do-filtro")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isOk());
     }
 
     @Test
