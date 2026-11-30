@@ -21,3 +21,37 @@ management:
     health:
       probes:
         enabled: true
+
+# Configuracao do unico bot desta instancia (M1). Carregar varios bots da
+# tabela `bots` e M5 - ver docs/IMPLEMENTATION_CHECKLIST.md.
+bailey:
+  bot:
+    id: exemplo
+    system-prompt: |
+      Você atende clientes do Bot de exemplo. Seja cordial e objetivo.
+    knowledge:
+      strict: true
+      top-k: 5
+      min-score: 0.75
+    guardrails:
+      max-messages: 3
+      max-message-length: 600
+      min-confidence-when-strict: 0.6
+    max-tool-iterations: 2
+    business-hours:
+      timezone: America/Sao_Paulo
+      off-hours-behavior: answer_and_notify
+      off-hours-notice: >
+        Estamos fora do horário de atendimento. Retornamos no próximo
+        horário comercial.
+      schedule:
+        monday: ["08:00-18:00"]
+        tuesday: ["08:00-18:00"]
+        wednesday: ["08:00-18:00"]
+        thursday: ["08:00-18:00"]
+        friday: ["08:00-18:00"]
+        saturday: ["08:00-12:00"]
+    handoff-keywords:
+      - atendente
+      - humano
+      - pessoa

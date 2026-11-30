@@ -110,7 +110,7 @@ resumos diferentes.
 
 ## 4. App — API, segurança, observabilidade
 
-- [ ] **(item novo)** Configuração de bot para M1: um único bot por
+- [x] **(item novo)** Configuração de bot para M1: um único bot por
       instância, via `@ConfigurationProperties` lendo `application.yml`
       (persona, modo estrito, limites de KB/guardrails, horário,
       palavras-chave de transbordo) — monta o `BotConfig` do core. Carregar
@@ -542,6 +542,29 @@ código sem depender da sessão de chat que o gerou.
   ticket (`UUID` aleatório) e loga via SLF4J (adapters usam SLF4J; só o
   core usa `System.Logger`, por não poder depender dele). Coberto por
   teste próprio.
+
+### `feature/bot-config-m1`
+
+- **Motivo:** `HandleInboundMessage` precisa de um `BotConfig` completo
+  para orquestrar o pipeline, mas nada no app montava um — faltava a
+  ponte entre "configuração escrita em algum lugar" e o objeto que o core
+  espera.
+- **Resolve:** adiciona `BotProperties` (`@ConfigurationProperties(prefix
+  = "bailey.bot")`, lida de `application.yml`) e `BotConfiguration`
+  (`@Configuration` que monta o `@Bean BotConfig`) em `bailey-app/config`.
+  `BotConfigurationTest` usa `ApplicationContextRunner` (sem precisar
+  subir o contexto completo) para provar o binding e o mapeamento,
+  incluindo o caso de `business_hours` ausente (`businessHours()` fica
+  `null`, como `Policies` já esperava). `application.yml` ganhou um bot de
+  exemplo de verdade (persona, horário, palavras-chave de transbordo);
+  `outputJsonSchema` fica fixo em `"{}"` por enquanto — o
+  `AnthropicLlmPort` usa o próprio schema interno, esse valor do core
+  ainda não é lido por nenhum adaptador real.
+- **Armadilha corrigida no caminho:** `bailey-app/src/test/resources/application.yml`
+  (usado pelos testes `@SpringBootTest`) **sobrescreve** o
+  `application.yml` de produção no classpath de teste, não funde com ele
+  — o smoke test `BaileyApplicationTests` começou a falhar com NPE até eu
+  adicionar um `bailey.bot.*` mínimo também lá.
 
 ### Migração do documento para dentro do repositório
 
