@@ -92,7 +92,7 @@ resumos diferentes.
 - [x] `LlmPort` via Anthropic (Spring AI) — `feature/adapter-llm-anthropic`
 - [x] `KnowledgePort` via pgvector — `feature/adapter-knowledge-pgvector`
 - [x] `EventPublisher` via outbox Postgres — `feature/adapter-outbox`
-- [ ] `TransactionRunner` via `TransactionTemplate` —
+- [x] `TransactionRunner` via `TransactionTemplate` —
       `feature/adapter-transaction-runner`
 - [ ] `ChannelPort` modo `http` (síncrono) para `POST /v1/messages` —
       `feature/adapter-channel-http`
@@ -468,6 +468,21 @@ código sem depender da sessão de chat que o gerou.
   `migrationsExecuted == N` ficaria frágil a cada nova migração; troquei
   por "pelo menos 1" — o que importa é que todas aplicam sem erro, não o
   número exato.
+
+### `feature/adapter-transaction-runner`
+
+- **Motivo:** `Dispatcher` já chamava `TransactionRunner.inTransaction(...)`
+  envolvendo tudo (transição de estado, handoff, outbox), mas sem
+  implementação real nada garantia que uma falha no meio desfizesse o que
+  já tinha sido escrito — exatamente o cenário que a atomicidade existe
+  para evitar.
+- **Resolve:** adiciona `SpringTransactionRunner` em `bailey-adapters`
+  (pacote `adapters.tx`), sobre `TransactionTemplate`/
+  `DataSourceTransactionManager` (`spring-tx`, já transitivo). Sem
+  anotação `@Transactional` em lugar nenhum — o core só conhece
+  `inTransaction(Supplier)`. `SpringTransactionRunnerTest` prova contra
+  Postgres real: `work()` que termina normal commita; `work()` que lança
+  deixa a escrita de dentro completamente desfeita.
 
 ### Migração do documento para dentro do repositório
 
