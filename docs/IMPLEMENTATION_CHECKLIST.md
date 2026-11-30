@@ -120,7 +120,7 @@ resumos diferentes.
 - [x] DTOs + controller `POST /v1/messages` (modo `sync`; `callback` e
       `channel` respondem claramente "não implementado ainda", não
       silenciosamente) — `feature/api-messages-endpoint`
-- [ ] Spring Security: filtro de API key (hash, escopos, `botIds`
+- [x] Spring Security: filtro de API key (hash, escopos, `botIds`
       permitidos) — `feature/security-api-key`
 - [x] Tabela `api_keys` + migração Flyway — `feature/flyway-api-keys`
 - [ ] Rate limit por chave (Bucket4j) — `feature/api-rate-limit`
@@ -626,6 +626,38 @@ código sem depender da sessão de chat que o gerou.
   adapter que vai consumir essa tabela, não do schema. Teste novo em
   `FlywayMigrationTest` prova a unicidade de `key_hash` e que
   `last_used_at`/`revoked_at` nascem nulos.
+
+### `feature/security-api-key`
+
+- **Motivo:** `/v1/messages` estava aberto, sem autenticação nenhuma —
+  qualquer um com a URL conseguia mandar mensagem para o bot.
+- **Resolve:**
+  - `ApiKeyHasher` (SHA-256 hex) e `ApiKeyRepository` (`JdbcClient` contra
+    `api_keys`, `feature/flyway-api-keys`) — a chave crua nunca é
+    comparada nem armazenada, só o hash.
+  - `ApiKeyAuthenticationFilter` (`OncePerRequestFilter`): lê
+    `Authorization: Bearer`, acha a chave pelo hash e só autentica se o
+    `bot_ids` da chave contiver o bot desta instância (M1 é
+    single-tenant — `feature/bot-config-m1`); chave ausente, desconhecida,
+    revogada ou de outro bot segue sem autenticar.
+  - `SecurityConfiguration`: stateless, sem form login/basic, exige a
+    authority `messages:write` em `POST /v1/messages`, com
+    `exceptionHandling` explícito (401 para não-autenticado, 403 para
+    autenticado sem o escopo). Comportamento confirmado contra o
+    comportamento real do Spring Security (anônimo negado → entry point →
+    401; autenticado sem escopo → access denied handler → 403), não
+    assumido.
+  - `SecurityFilterChainTest` prova a cadeia inteira (`@SpringBootTest`
+    completo, só `ApiKeyRepository`/`ChannelPort`/`HandleInboundMessage`
+    dublados) nos 4 cenários: sem header (401), chave de outro bot (401),
+    chave sem o escopo (403), chave válida (200). Confirmado que
+    `@WebMvcTest` (usado em `MessagesControllerTest`) não carrega
+    `SecurityConfiguration` por padrão — os dois testes continuam
+    coexistindo sem conflito.
+- **Escopo adiado (deliberado):** gerar/revogar chaves (endpoint ou CLI)
+  não existe ainda — M1 assume que alguém insere a linha em `api_keys`
+  manualmente. Rate limit por chave é o próximo item
+  (`feature/api-rate-limit`).
 
 ### Migração do documento para dentro do repositório
 
