@@ -90,7 +90,7 @@ resumos diferentes.
 - [x] `ConversationStore` via Postgres (`JdbcClient`) —
       `feature/adapter-postgres-store`
 - [x] `LlmPort` via Anthropic (Spring AI) — `feature/adapter-llm-anthropic`
-- [ ] `KnowledgePort` via pgvector — `feature/adapter-knowledge-pgvector`
+- [x] `KnowledgePort` via pgvector — `feature/adapter-knowledge-pgvector`
 - [ ] `EventPublisher` via outbox Postgres — `feature/adapter-outbox`
 - [ ] `TransactionRunner` via `TransactionTemplate` —
       `feature/adapter-transaction-runner`
@@ -408,6 +408,43 @@ código sem depender da sessão de chat que o gerou.
   isso `LlmResponse.toolCalls()` aqui sempre vem vazio. Nenhum teste chama
   a API real (`AGENTS.md`): `AnthropicLlmPortTest` usa um `ChatModel` duble
   local, provando a montagem do prompt e o parse da resposta estruturada.
+
+### `feature/adapter-knowledge-pgvector`
+
+- **Motivo:** `Agent` já sabia consultar um `KnowledgePort` (inclusive para
+  decidir `KnowledgeMiss` em modo estrito), mas só existiam fakes — sem
+  implementação real, não havia base de conhecimento de verdade por trás
+  do RAG.
+- **Resolve:** adiciona `PgVectorKnowledgePort` em `bailey-adapters`
+  (pacote `adapters.knowledge.pgvector`), sobre o `VectorStore` do Spring
+  AI. `V2__pgvector_schema.sql` cria a tabela `vector_store` manualmente
+  (DDL extraída do bytecode do `PgVectorStore` — `id uuid`, `content
+  text`, `metadata json`, `embedding vector(1536)`, índice HNSW por
+  cosseno), já que `initialize-schema` fica desligado (AGENTS.md regra
+  13). Dimensão 1536 porque a Anthropic não tem API de embeddings própria
+  — o modelo de embedding vem do OpenAI (`spring-ai-starter-model-openai`,
+  já dependência). Decisão de modelagem: o id interno do vetor é sempre um
+  UUID gerado no adapter, não o `KnowledgeDocument.id()` do core (que não
+  tem formato garantido de UUID); a identidade de negócio vive na metadata
+  (`bot_id` + `document_id`), usada para filtrar busca por bot e para
+  localizar o que apagar num upsert (upsert = delete + insert, já que o id
+  interno muda a cada chamada).
+- **Teste:** `PgVectorKnowledgePortTest` (em `bailey-app`, mesma razão de
+  sempre — acesso ao adapter e à migração no mesmo classpath) roda contra
+  Postgres+pgvector real via Testcontainers, com um `EmbeddingModel`
+  falso e determinístico (mesmo texto → mesmo vetor, sem chamar nenhum
+  provedor real). Prova mecânica de armazenamento/filtro/busca/exclusão —
+  não prova qualidade semântica de embeddings de verdade (isso só dá para
+  avaliar com `-Plive`).
+- **Armadilha corrigida no caminho:** `FlywayMigrationTest` e
+  `PostgresConversationStoreTest` usavam a imagem `postgres:17` pura; como
+  o Flyway sempre aplica **todas** as migrações pendentes em sequência
+  (V1 e agora V2), e V2 precisa da extensão `vector`, os dois passaram a
+  falhar com "extension vector is not available" assim que V2 entrou no
+  classpath. Corrigido trocando a imagem dos dois para
+  `pgvector/pgvector:pg17` — qualquer teste que rode Flyway no `bailey-app`
+  precisa da imagem com a extensão, não só os que testam pgvector
+  diretamente.
 
 ### Migração do documento para dentro do repositório
 

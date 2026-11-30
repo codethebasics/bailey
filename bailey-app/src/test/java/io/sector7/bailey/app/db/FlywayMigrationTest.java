@@ -16,16 +16,19 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Prova que V1__init_schema.sql aplica num Postgres real e que as 5 tabelas
- * (bots, contacts, conversations, messages, idempotency_keys) suportam
- * exatamente o que o ConversationStore precisa: FKs, UNIQUE(bot_id,
- * contact_id) e a PK composta de idempotency_keys.
+ * Prova que as migracoes (V1__init_schema.sql + V2__pgvector_schema.sql)
+ * aplicam num Postgres real e que as 5 tabelas de V1 (bots, contacts,
+ * conversations, messages, idempotency_keys) suportam exatamente o que o
+ * ConversationStore precisa: FKs, UNIQUE(bot_id, contact_id) e a PK
+ * composta de idempotency_keys. Usa a imagem pgvector/pgvector porque V2
+ * depende da extensao vector (Flyway aplica as duas em sequencia).
  */
 @Testcontainers
 class FlywayMigrationTest {
 
     @Container
-    private final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17");
+    private final PostgreSQLContainer postgres = new PostgreSQLContainer(
+            org.testcontainers.utility.DockerImageName.parse("pgvector/pgvector:pg17").asCompatibleSubstituteFor("postgres"));
 
     @Test
     void migrationAppliesCleanlyAndTheSchemaSupportsTheExpectedWrites() throws Exception {
@@ -35,7 +38,7 @@ class FlywayMigrationTest {
                 .load()
                 .migrate();
 
-        assertThat(result.migrationsExecuted).isEqualTo(1);
+        assertThat(result.migrationsExecuted).isEqualTo(2);
 
         try (Connection conn = DriverManager.getConnection(
                 postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())) {
