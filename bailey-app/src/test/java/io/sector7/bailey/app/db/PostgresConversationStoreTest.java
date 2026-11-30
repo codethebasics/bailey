@@ -17,8 +17,10 @@ import io.sector7.bailey.core.domain.SourceRef;
 import io.sector7.bailey.core.port.ConversationStore;
 import io.sector7.bailey.core.port.OptimisticLockException;
 import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.junit.jupiter.Container;
@@ -88,6 +90,20 @@ class PostgresConversationStoreTest {
         store.save(contact.withOptedOut(true));
 
         assertThat(store.findContactById(contact.id())).hasValueSatisfying(c -> assertThat(c.optedOut()).isTrue());
+    }
+
+    @AfterEach
+    void clearMdc() {
+        MDC.clear();
+    }
+
+    @Test
+    void findOrCreateConversationPopulatesConversationIdInMdcForLogCorrelation() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+
+        assertThat(MDC.get("conversationId")).isEqualTo(conversation.id().value().toString());
     }
 
     @Test

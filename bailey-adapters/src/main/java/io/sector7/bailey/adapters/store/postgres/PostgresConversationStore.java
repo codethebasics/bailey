@@ -14,6 +14,7 @@ import io.sector7.bailey.core.domain.OutboundReply;
 import io.sector7.bailey.core.domain.SourceRef;
 import io.sector7.bailey.core.port.ConversationStore;
 import io.sector7.bailey.core.port.OptimisticLockException;
+import org.slf4j.MDC;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 import java.sql.ResultSet;
@@ -126,7 +127,7 @@ public final class PostgresConversationStore implements ConversationStore {
                 .param("state", ConversationState.BOT_ACTIVE.name())
                 .update();
 
-        return jdbcClient.sql("""
+        Conversation conversation = jdbcClient.sql("""
                         SELECT id, bot_id, contact_id, state, version, summary, assigned_department
                         FROM conversations WHERE bot_id = :botId AND contact_id = :contactId
                         """)
@@ -134,6 +135,11 @@ public final class PostgresConversationStore implements ConversationStore {
                 .param("contactId", contact.id().value())
                 .query(PostgresConversationStore::mapConversation)
                 .single();
+
+        // mais cedo possivel no pipeline em que a conversa e conhecida - correlaciona os logs
+        // emitidos depois disso na mesma requisicao (feature/observability-logging).
+        MDC.put("conversationId", conversation.id().value().toString());
+        return conversation;
     }
 
     @Override

@@ -10,6 +10,7 @@ import io.sector7.bailey.core.pipeline.BotConfig;
 import io.sector7.bailey.core.pipeline.HandleInboundMessage;
 import io.sector7.bailey.core.port.ChannelPort;
 import io.sector7.bailey.core.port.RawRequest;
+import io.sector7.bailey.app.observability.ObservabilityFilter;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -60,10 +61,17 @@ public class MessagesController {
                     .body(Map.of("detail", "reply_mode '" + replyMode + "' ainda nao implementado (so 'sync' no marco M1)"));
         }
 
-        String traceId = UUID.randomUUID().toString();
+        String traceId = traceIdOf(request);
         Optional<OutboundReply> reply = handleInboundMessage.handle(message, traceId, botConfig);
 
         return ResponseEntity.ok(toResponseBody(reply));
+    }
+
+    private static String traceIdOf(HttpServletRequest request) {
+        // ObservabilityFilter preenche este atributo (e o MDC) em todo request real; o fallback so
+        // existe para testes de slice (@WebMvcTest) que nao registram o filtro.
+        Object attribute = request.getAttribute(ObservabilityFilter.TRACE_ID_ATTRIBUTE);
+        return attribute != null ? attribute.toString() : UUID.randomUUID().toString();
     }
 
     private static Map<String, Object> toResponseBody(Optional<OutboundReply> reply) {

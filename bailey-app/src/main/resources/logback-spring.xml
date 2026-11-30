@@ -5,6 +5,20 @@
             <includeMdcKeyName>traceId</includeMdcKeyName>
             <includeMdcKeyName>botId</includeMdcKeyName>
             <includeMdcKeyName>conversationId</includeMdcKeyName>
+            <!-- Mascara qualquer valor (campo message, args, MDC) que pareca telefone ou
+                 e-mail antes de serializar o JSON - roda no encoder, nao depende de cada
+                 "log.info" lembrar de sanitizar (ARCHITECTURE.md secao 9,
+                 feature/observability-logging). -->
+            <decorator class="net.logstash.logback.mask.MaskingJsonGeneratorDecorator">
+                <valueMask>
+                    <value>\d{8,15}</value>
+                    <mask>***TELEFONE***</mask>
+                </valueMask>
+                <valueMask>
+                    <value>[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+</value>
+                    <mask>***EMAIL***</mask>
+                </valueMask>
+            </decorator>
         </encoder>
     </appender>
 
