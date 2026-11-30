@@ -94,13 +94,32 @@ resumos diferentes.
 - [x] `EventPublisher` via outbox Postgres — `feature/adapter-outbox`
 - [x] `TransactionRunner` via `TransactionTemplate` —
       `feature/adapter-transaction-runner`
-- [ ] `ChannelPort` modo `http` (síncrono) para `POST /v1/messages` —
+- [x] `ChannelPort` modo `http` (síncrono) para `POST /v1/messages` —
       `feature/adapter-channel-http`
+- [ ] **(item novo, não estava na lista original)** `HandoffPort` mínimo
+      (só loga o ticket via SLF4J, não entrega nada) — necessário para o
+      `Dispatcher` conseguir instanciar quando houver `HandoffDecision`.
+      Entrega real (webhook/Chatwoot/whatsapp-notify, HMAC, retentativa) é
+      M3 ("transbordo" no roadmap do `AGENTS.md`) — não antecipar.
+      `feature/adapter-handoff-stub`
+- [ ] **(item novo)** `JobScheduler` — **sem adapter necessário para M1**:
+      nada no caminho síncrono (`reply_mode: sync`) usa buffer/debounce ou
+      callback agendado; ambos são M2/M3. Não criar bean nenhum até que
+      algo realmente precise dele — registrado aqui só para não parecer
+      um esquecimento.
 
 ## 4. App — API, segurança, observabilidade
 
-- [ ] DTOs + controller `POST /v1/messages` (modo `sync`) —
-      `feature/api-messages-endpoint`
+- [ ] **(item novo)** Configuração de bot para M1: um único bot por
+      instância, via `@ConfigurationProperties` lendo `application.yml`
+      (persona, modo estrito, limites de KB/guardrails, horário,
+      palavras-chave de transbordo) — monta o `BotConfig` do core. Carregar
+      de verdade da tabela `bots` (múltiplos bots, versionado) é M5
+      ("administração da base" no roadmap) — não antecipar para M1.
+      `feature/bot-config-m1`
+- [ ] DTOs + controller `POST /v1/messages` (modo `sync`; `callback` e
+      `channel` respondem claramente "não implementado ainda", não
+      silenciosamente) — `feature/api-messages-endpoint`
 - [ ] Spring Security: filtro de API key (hash, escopos, `botIds`
       permitidos) — `feature/security-api-key`
 - [ ] Tabela `api_keys` + migração Flyway — `feature/flyway-api-keys`
@@ -483,6 +502,31 @@ código sem depender da sessão de chat que o gerou.
   `inTransaction(Supplier)`. `SpringTransactionRunnerTest` prova contra
   Postgres real: `work()` que termina normal commita; `work()` que lança
   deixa a escrita de dentro completamente desfeita.
+
+### `feature/adapter-channel-http`
+
+- **Motivo:** faltava algo para transformar o JSON de `POST /v1/messages`
+  em `InboundMessage` — sem isso, a próxima peça (o controller) não tinha
+  como alimentar o pipeline.
+- **Resolve:** adiciona `HttpChannelAdapter` em `bailey-adapters` (pacote
+  `adapters.channel.http`), tratando o modo cérebro como "mais um canal"
+  (mesma lógica de `parseWebhook`/`verifyWebhook` de um canal de verdade,
+  por uniformidade com o pipeline — é assim que o diagrama da seção 4 do
+  `ARCHITECTURE.md` desenha). `verifyWebhook` sempre retorna `true` (a
+  autenticação do modo cérebro é por API key, item futuro, não assinatura
+  de payload); `send()` lança `UnsupportedOperationException` (não existe
+  "enviar por push" numa chamada HTTP que já terminou — isso só faz
+  sentido para canais reais como WhatsApp, M2). Timestamp do envelope é
+  `String`, convertido manualmente com `Instant.parse()` — evita depender
+  do módulo `jackson jsr310` estar registrado no `ObjectMapper` de quem
+  instancia o adaptador.
+- **Também criado aqui (gap real, documentado):** `ValidationException`,
+  `TransientException`, `PermanentException` em `io.sector7.bailey.core.port`
+  — o `AGENTS.md` já citava essas três como convenção ("exceções tipadas
+  ... para orientar retentativas") mas nenhuma existia ainda no código.
+  `HttpChannelAdapter` é o primeiro consumidor: lança `ValidationException`
+  em JSON malformado, campo obrigatório ausente, ou `message.type`/
+  `timestamp` inválidos.
 
 ### Migração do documento para dentro do repositório
 
