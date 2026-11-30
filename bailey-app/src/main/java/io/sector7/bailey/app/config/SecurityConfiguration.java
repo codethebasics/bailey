@@ -1,0 +1,52 @@
+package io.sector7.bailey.app.config;
+
+import io.sector7.bailey.app.security.ApiKeyAuthenticationFilter;
+import io.sector7.bailey.app.security.ApiKeyRepository;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+
+/**
+ * Autenticacao via API key (ARCHITECTURE.md secao 9): sem sessao, sem
+ * login form/basic - so o ApiKeyAuthenticationFilter decide quem esta
+ * autenticado. messages:write e exigido para POST /v1/messages; os demais
+ * escopos (conversations:read, handoff:write, kb:write, events:manage)
+ * entram junto dos endpoints que ainda nao existem em M1.
+ */
+@Configuration
+public class SecurityConfiguration {
+
+    @Bean
+    public ApiKeyRepository apiKeyRepository(JdbcClient jdbcClient) {
+        return new ApiKeyRepository(jdbcClient);
+    }
+
+    @Bean
+    public ApiKeyAuthenticationFilter apiKeyAuthenticationFilter(ApiKeyRepository apiKeyRepository, BotProperties botProperties) {
+        return new ApiKeyAuthenticationFilter(apiKeyRepository, botProperties);
+    }
+
+    @Bean
+    public SecurityFilterChain securityFilterChain(HttpSecurity http, ApiKeyAuthenticationFilter apiKeyAuthenticationFilter)
+            throws Exception {
+        http
+                .csrf(AbstractHttpConfigurer::disable)
+                .httpBasic(AbstractHttpConfigurer::disable)
+                .formLogin(AbstractHttpConfigurer::disable)
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .authorizeHttpRequests(auth -> auth
+                        .requestMatchers(org.springframework.http.HttpMethod.POST, "/v1/messages").hasAuthority("messages:write")
+                        .anyRequest().authenticated())
+                .exceptionHandling(exceptions -> exceptions
+                        .authenticationEntryPoint((request, response, ex) -> response.sendError(HttpServletResponse.SC_UNAUTHORIZED))
+                        .accessDeniedHandler((request, response, ex) -> response.sendError(HttpServletResponse.SC_FORBIDDEN)))
+                .addFilterBefore(apiKeyAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
+        return http.build();
+    }
+}
