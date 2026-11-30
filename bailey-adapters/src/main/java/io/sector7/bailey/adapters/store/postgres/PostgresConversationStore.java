@@ -1,0 +1,210 @@
+package io.sector7.bailey.adapters.store.postgres;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.sector7.bailey.core.domain.BotId;
+import io.sector7.bailey.core.domain.Contact;
+import io.sector7.bailey.core.domain.ContactId;
+import io.sector7.bailey.core.domain.ContactRef;
+import io.sector7.bailey.core.domain.Conversation;
+import io.sector7.bailey.core.domain.ConversationId;
+import io.sector7.bailey.core.domain.ConversationState;
+import io.sector7.bailey.core.domain.InboundMessage;
+import io.sector7.bailey.core.domain.MediaRef;
+import io.sector7.bailey.core.domain.OutboundReply;
+import io.sector7.bailey.core.domain.SourceRef;
+import io.sector7.bailey.core.port.ConversationStore;
+import io.sector7.bailey.core.port.OptimisticLockException;
+import org.springframework.jdbc.core.simple.JdbcClient;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * ConversationStore sobre Postgres (JdbcClient), contra o schema de
+ * V1__init_schema.sql (bailey-app). SQL explicito, sem JPA, conforme
+ * AGENTS.md ("JdbcClient / Spring Data JDBC").
+ */
+public final class PostgresConversationStore implements ConversationStore {
+
+    private final JdbcClient jdbcClient;
+    private final OutboundReplyJsonCodec codec;
+
+    public PostgresConversationStore(JdbcClient jdbcClient, ObjectMapper objectMapper) {
+        this.jdbcClient = Objects.requireNonNull(jdbcClient, "jdbcClient");
+        this.codec = new OutboundReplyJsonCodec(Objects.requireNonNull(objectMapper, "objectMapper"));
+    }
+
+    @Override
+    public Optional<OutboundReply> findIdempotentReply(BotId botId, SourceRef source, String messageId) {
+        return jdbcClient.sql("""
+                        SELECT response::text AS response FROM idempotency_keys
+                        WHERE bot_id = :botId AND source_kind = :sourceKind AND message_id = :messageId
+                        """)
+                .param("botId", botId.value())
+                .param("sourceKind", source.kind())
+                .param("messageId", messageId)
+                .query(String.class)
+                .optional()
+                .map(codec::decode);
+    }
+
+    @Override
+    public void recordIdempotentReply(BotId botId, SourceRef source, String messageId, OutboundReply reply) {
+        jdbcClient.sql("""
+                        INSERT INTO idempotency_keys (bot_id, source_kind, message_id, response)
+                        VALUES (:botId, :sourceKind, :messageId, :response::jsonb)
+                        ON CONFLICT (bot_id, source_kind, message_id) DO NOTHING
+                        """)
+                .param("botId", botId.value())
+                .param("sourceKind", source.kind())
+                .param("messageId", messageId)
+                .param("response", codec.encode(reply))
+                .update();
+    }
+
+    @Override
+    public Contact findOrCreateContact(BotId botId, ContactRef contactRef) {
+        jdbcClient.sql("""
+                        INSERT INTO contacts (id, external_id, phone, name, opted_out)
+                        VALUES (:id, :externalId, :phone, :name, false)
+                        ON CONFLICT (id) DO NOTHING
+                        """)
+                .param("id", contactRef.externalId())
+                .param("externalId", contactRef.externalId())
+                .param("phone", contactRef.phone())
+                .param("name", contactRef.name())
+                .update();
+
+        return jdbcClient.sql("SELECT id, external_id, phone, name, opted_out FROM contacts WHERE id = :id")
+                .param("id", contactRef.externalId())
+                .query(PostgresConversationStore::mapContact)
+                .single();
+    }
+
+    @Override
+    public Optional<Contact> findContactById(ContactId id) {
+        return jdbcClient.sql("SELECT id, external_id, phone, name, opted_out FROM contacts WHERE id = :id")
+                .param("id", id.value())
+                .query(PostgresConversationStore::mapContact)
+                .optional();
+    }
+
+    @Override
+    public Contact save(Contact contact) {
+        jdbcClient.sql("""
+                        INSERT INTO contacts (id, external_id, phone, name, opted_out)
+                        VALUES (:id, :externalId, :phone, :name, :optedOut)
+                        ON CONFLICT (id) DO UPDATE SET
+                            external_id = EXCLUDED.external_id,
+                            phone = EXCLUDED.phone,
+                            name = EXCLUDED.name,
+                            opted_out = EXCLUDED.opted_out,
+                            updated_at = now()
+                        """)
+                .param("id", contact.id().value())
+                .param("externalId", contact.externalId())
+                .param("phone", contact.phone())
+                .param("name", contact.name())
+                .param("optedOut", contact.optedOut())
+                .update();
+        return contact;
+    }
+
+    @Override
+    public Conversation findOrCreateConversation(BotId botId, Contact contact, SourceRef source) {
+        jdbcClient.sql("""
+                        INSERT INTO conversations (id, bot_id, contact_id, state)
+                        VALUES (:id, :botId, :contactId, :state)
+                        ON CONFLICT (bot_id, contact_id) DO NOTHING
+                        """)
+                .param("id", UUID.randomUUID())
+                .param("botId", botId.value())
+                .param("contactId", contact.id().value())
+                .param("state", ConversationState.BOT_ACTIVE.name())
+                .update();
+
+        return jdbcClient.sql("""
+                        SELECT id, bot_id, contact_id, state, version, summary, assigned_department
+                        FROM conversations WHERE bot_id = :botId AND contact_id = :contactId
+                        """)
+                .param("botId", botId.value())
+                .param("contactId", contact.id().value())
+                .query(PostgresConversationStore::mapConversation)
+                .single();
+    }
+
+    @Override
+    public Optional<Conversation> findConversationById(ConversationId id) {
+        return jdbcClient.sql("""
+                        SELECT id, bot_id, contact_id, state, version, summary, assigned_department
+                        FROM conversations WHERE id = :id
+                        """)
+                .param("id", id.value())
+                .query(PostgresConversationStore::mapConversation)
+                .optional();
+    }
+
+    @Override
+    public Conversation save(Conversation conversation) {
+        int updated = jdbcClient.sql("""
+                        UPDATE conversations
+                        SET state = :state, version = version + 1, summary = :summary,
+                            assigned_department = :assignedDepartment, updated_at = now()
+                        WHERE id = :id AND version = :expectedVersion
+                        """)
+                .param("state", conversation.state().name())
+                .param("summary", conversation.summary())
+                .param("assignedDepartment", conversation.assignedDepartment())
+                .param("id", conversation.id().value())
+                .param("expectedVersion", conversation.version())
+                .update();
+
+        if (updated == 0) {
+            throw new OptimisticLockException("Versao desatualizada para " + conversation.id());
+        }
+
+        return new Conversation(conversation.id(), conversation.botId(), conversation.contactId(),
+                conversation.state(), conversation.version() + 1, conversation.summary(), conversation.assignedDepartment());
+    }
+
+    @Override
+    public void appendMessage(ConversationId conversationId, InboundMessage message, String traceId) {
+        MediaRef media = message.media();
+        jdbcClient.sql("""
+                        INSERT INTO messages (id, conversation_id, direction, type, content, media_url, media_mime_type, external_id, trace_id)
+                        VALUES (:id, :conversationId, 'inbound', :type, :content, :mediaUrl, :mediaMimeType, :externalId, :traceId)
+                        """)
+                .param("id", UUID.randomUUID())
+                .param("conversationId", conversationId.value())
+                .param("type", message.type().name())
+                .param("content", message.text())
+                .param("mediaUrl", media != null && media.url() != null ? media.url().toString() : null)
+                .param("mediaMimeType", media != null ? media.mimeType() : null)
+                .param("externalId", message.id())
+                .param("traceId", traceId)
+                .update();
+    }
+
+    private static Contact mapContact(ResultSet rs, int rowNum) throws SQLException {
+        return new Contact(
+                new ContactId(rs.getString("id")),
+                rs.getString("external_id"),
+                rs.getString("phone"),
+                rs.getString("name"),
+                rs.getBoolean("opted_out"));
+    }
+
+    private static Conversation mapConversation(ResultSet rs, int rowNum) throws SQLException {
+        return new Conversation(
+                new ConversationId(rs.getObject("id", UUID.class)),
+                new BotId(rs.getString("bot_id")),
+                new ContactId(rs.getString("contact_id")),
+                ConversationState.valueOf(rs.getString("state")),
+                rs.getLong("version"),
+                rs.getString("summary"),
+                rs.getString("assigned_department"));
+    }
+}
