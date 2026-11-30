@@ -96,7 +96,7 @@ resumos diferentes.
       `feature/adapter-transaction-runner`
 - [x] `ChannelPort` modo `http` (síncrono) para `POST /v1/messages` —
       `feature/adapter-channel-http`
-- [ ] **(item novo, não estava na lista original)** `HandoffPort` mínimo
+- [x] **(item novo, não estava na lista original)** `HandoffPort` mínimo
       (só loga o ticket via SLF4J, não entrega nada) — necessário para o
       `Dispatcher` conseguir instanciar quando houver `HandoffDecision`.
       Entrega real (webhook/Chatwoot/whatsapp-notify, HMAC, retentativa) é
@@ -527,6 +527,21 @@ código sem depender da sessão de chat que o gerou.
   `HttpChannelAdapter` é o primeiro consumidor: lança `ValidationException`
   em JSON malformado, campo obrigatório ausente, ou `message.type`/
   `timestamp` inválidos.
+
+### `feature/adapter-handoff-stub`
+
+- **Motivo:** `Dispatcher` precisa de um `HandoffPort` real (via
+  construtor) para existir como bean no Spring; sem nenhuma
+  implementação, o app não sobe. Construir a entrega de verdade
+  (webhook/Chatwoot/whatsapp-notify, HMAC, retentativa) agora seria
+  antecipar M3.
+- **Resolve:** adiciona `LoggingHandoffPort` em `bailey-adapters` (pacote
+  `adapters.handoff.logging`, separado de `handoff.webhook`/
+  `handoff.chatwoot`/`handoff.whatsappnotify` — essas pastas ficam
+  reservadas para os adapters reais de M3, não para o stub). Só gera o
+  ticket (`UUID` aleatório) e loga via SLF4J (adapters usam SLF4J; só o
+  core usa `System.Logger`, por não poder depender dele). Coberto por
+  teste próprio.
 
 ### Migração do documento para dentro do repositório
 
