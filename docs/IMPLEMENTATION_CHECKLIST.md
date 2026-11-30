@@ -117,7 +117,7 @@ resumos diferentes.
       de verdade da tabela `bots` (múltiplos bots, versionado) é M5
       ("administração da base" no roadmap) — não antecipar para M1.
       `feature/bot-config-m1`
-- [ ] DTOs + controller `POST /v1/messages` (modo `sync`; `callback` e
+- [x] DTOs + controller `POST /v1/messages` (modo `sync`; `callback` e
       `channel` respondem claramente "não implementado ainda", não
       silenciosamente) — `feature/api-messages-endpoint`
 - [ ] Spring Security: filtro de API key (hash, escopos, `botIds`
@@ -565,6 +565,51 @@ código sem depender da sessão de chat que o gerou.
   `application.yml` de produção no classpath de teste, não funde com ele
   — o smoke test `BaileyApplicationTests` começou a falhar com NPE até eu
   adicionar um `bailey.bot.*` mínimo também lá.
+
+### `feature/api-messages-endpoint`
+
+- **Motivo:** era a última peça faltando para o M1 rodar de ponta a ponta —
+  todos os adapters e o pipeline já existiam isolados, mas nada os ligava
+  numa aplicação Spring de verdade nem expunha um jeito de mandar uma
+  mensagem.
+- **Resolve:**
+  - `MessagesController` (`POST /v1/messages`): usa `HttpChannelAdapter`
+    para traduzir o corpo bruto (`RawRequest`) em `InboundMessage`, chama
+    `HandleInboundMessage`, e mapeia o `OutboundReply` de volta para o
+    envelope JSON da seção 9. `reply_mode` diferente de `sync` responde
+    `501` explicitamente (não finge que processou). `ValidationException`
+    vira `400` com `ProblemDetail` (versão mínima; RFC 9457 completo é o
+    próximo item). `HttpChannelAdapter` passou a colocar `reply_mode` na
+    `metadata` do `InboundMessage` — é a única forma de o controller saber
+    o modo sem reanalisar o JSON.
+  - `PersistenceConfiguration`, `AiConfiguration`, `ChannelConfiguration`,
+    `HandoffConfiguration`, `PipelineConfiguration`, `JacksonConfiguration`
+    em `bailey-app/config`: instanciam todos os serviços do core como
+    `@Bean`, recebendo os adapters escolhidos (AGENTS.md, seção
+    "Composição"). Nenhuma lógica nova aqui, só fiação.
+  - `BaileyApplicationTests` agora sobe o contexto Spring **completo**
+    (todo o grafo de beans real) com `ChatModel`/`VectorStore` falsos
+    (`TestAiStubsConfiguration`) no lugar do Anthropic/pgvector reais —
+    prova que a fiação toda compila e resolve, sem chamar nenhum provedor
+    real nem precisar de um Postgres com a extensão pgvector no teste.
+- **Três quebras do Spring Boot 4 descobertas aqui (documentar para não
+  repetir a investigação):**
+  1. `@MockBean` foi removido; usa-se `@MockitoBean`
+     (`org.springframework.test.context.bean.override.mockito`).
+  2. `@WebMvcTest` saiu de `spring-boot-starter-test` para um artefato
+     próprio, `org.springframework.boot:spring-boot-webmvc-test`
+     (pacote novo: `org.springframework.boot.webmvc.test.autoconfigure`).
+  3. Jackson saiu do `spring-boot-starter-web` (precisa de
+     `spring-boot-starter-jackson`) **e** o Spring Boot 4 migrou para
+     Jackson 3 (`tools.jackson.*`) — não existe bean autoconfigurado de
+     `com.fasterxml.jackson.databind.ObjectMapper` (Jackson 2 clássico),
+     que todos os adapters usam. `JacksonConfiguration` declara esse bean
+     manualmente; a classe em si já estava no classpath via
+     `com.anthropic:anthropic-java-core` (transitivo do Spring AI).
+- **Escopo adiado (deliberado):** validar isso contra um Postgres/Anthropic
+  de verdade via `docker-compose` é o próximo item
+  (`feature/infra-docker-validation`) — não antecipado aqui para não
+  misturar "a fiação está correta" com "o ambiente real funciona".
 
 ### Migração do documento para dentro do repositório
 

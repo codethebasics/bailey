@@ -69,7 +69,7 @@ public final class HttpChannelAdapter implements ChannelPort {
 
         MessageType type = parseMessageType(envelope.message().type());
         Instant timestamp = parseTimestamp(envelope.message().timestamp());
-        Map<String, Object> metadata = envelope.metadata() == null ? Map.of() : envelope.metadata();
+        Map<String, Object> metadata = withReplyMode(envelope.metadata(), envelope.replyMode());
 
         InboundMessage message = new InboundMessage(
                 envelope.message().id(), botId, source, contact, null, type,
@@ -93,6 +93,17 @@ public final class HttpChannelAdapter implements ChannelPort {
     @Override
     public ChannelCapabilities capabilities() {
         return new ChannelCapabilities(false, false, false);
+    }
+
+    /**
+     * reply_mode nao e um campo canonico de InboundMessage - entra na metadata
+     * (repassada sem interpretacao pelo core) para o controller decidir como
+     * responder (sync/callback/channel).
+     */
+    private static Map<String, Object> withReplyMode(Map<String, Object> metadata, String replyMode) {
+        Map<String, Object> merged = new java.util.LinkedHashMap<>(metadata == null ? Map.of() : metadata);
+        merged.put("reply_mode", replyMode == null || replyMode.isBlank() ? "sync" : replyMode);
+        return merged;
     }
 
     private static void requireField(String value, String fieldName) {
