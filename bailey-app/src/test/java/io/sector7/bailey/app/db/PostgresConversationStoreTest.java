@@ -43,7 +43,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class PostgresConversationStoreTest {
 
     @Container
-    private final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17");
+    private final PostgreSQLContainer postgres = new PostgreSQLContainer(
+            org.testcontainers.utility.DockerImageName.parse("pgvector/pgvector:pg17").asCompatibleSubstituteFor("postgres"));
 
     private ConversationStore store;
 
