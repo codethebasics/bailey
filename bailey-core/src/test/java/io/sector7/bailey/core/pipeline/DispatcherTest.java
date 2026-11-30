@@ -1,0 +1,117 @@
+package io.sector7.bailey.core.pipeline;
+
+import io.sector7.bailey.core.domain.BotId;
+import io.sector7.bailey.core.domain.Contact;
+import io.sector7.bailey.core.domain.ContactRef;
+import io.sector7.bailey.core.domain.Conversation;
+import io.sector7.bailey.core.domain.ConversationState;
+import io.sector7.bailey.core.domain.HandoffDecision;
+import io.sector7.bailey.core.domain.HandoffReason;
+import io.sector7.bailey.core.domain.OutboundReply;
+import io.sector7.bailey.core.domain.ReplyPart;
+import io.sector7.bailey.core.domain.SourceRef;
+import org.junit.jupiter.api.Test;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class DispatcherTest {
+
+    private final InMemoryConversationStore store = new InMemoryConversationStore();
+    private final InMemoryHandoffPort handoffPort = new InMemoryHandoffPort();
+    private final InMemoryEventPublisher events = new InMemoryEventPublisher();
+    private final CountingTransactionRunner tx = new CountingTransactionRunner();
+    private final Clock clock = Clock.fixed(Instant.parse("2026-11-30T12:00:00Z"), ZoneOffset.UTC);
+    private final Dispatcher dispatcher = new Dispatcher(store, handoffPort, events, tx, clock);
+
+    private final BotId botId = new BotId("clinica-sorriso");
+    private final SourceRef source = new SourceRef("http", null, "n8n-exec-1");
+    private final ContactRef contactRef = new ContactRef("5561999990000", null, "Ana");
+
+    private Conversation newConversation() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        return store.findOrCreateConversation(botId, contact, source);
+    }
+
+    private DispatchRequest.Builder baseRequest(Conversation conversation) {
+        return DispatchRequest.builder()
+                .botId(botId)
+                .source(source)
+                .messageId("msg-1")
+                .conversation(conversation)
+                .contact(contactRef)
+                .recentMessages(List.of())
+                .messages(List.of(new ReplyPart.Text("Atendemos sim!")));
+    }
+
+    @Test
+    void dispatchWithoutHandoffPersistsIdempotentReplyAndKeepsConversationActive() {
+        Conversation conversation = newConversation();
+
+        OutboundReply reply = dispatcher.dispatch(baseRequest(conversation).build());
+
+        assertThat(reply.messages()).containsExactly(new ReplyPart.Text("Atendemos sim!"));
+        assertThat(reply.handoff()).isNull();
+        assertThat(store.findIdempotentReply(botId, source, "msg-1")).contains(reply);
+        assertThat(store.findConversationById(conversation.id())).hasValueSatisfying(
+                c -> assertThat(c.state()).isEqualTo(ConversationState.BOT_ACTIVE));
+        assertThat(handoffPort.openedTickets()).isEmpty();
+    }
+
+    @Test
+    void dispatchWithoutHandoffEmitsOnlyReplyGeneratedEvent() {
+        Conversation conversation = newConversation();
+
+        dispatcher.dispatch(baseRequest(conversation).build());
+
+        assertThat(events.publishedEvents()).extracting(e -> e.type()).containsExactly("reply.generated");
+    }
+
+    @Test
+    void dispatchWithHandoffTransitionsConversationAndOpensTicket() {
+        Conversation conversation = newConversation();
+        HandoffDecision handoff = new HandoffDecision(HandoffReason.USER_REQUEST, "pediu atendente", "vendas");
+
+        OutboundReply reply = dispatcher.dispatch(baseRequest(conversation).handoff(handoff).build());
+
+        assertThat(reply.handoff()).isEqualTo(handoff);
+        assertThat(store.findConversationById(conversation.id())).hasValueSatisfying(
+                c -> assertThat(c.state()).isEqualTo(ConversationState.HANDOFF_PENDING));
+        assertThat(handoffPort.openedTickets()).hasSize(1);
+        assertThat(handoffPort.openedTickets().get(0).department()).isEqualTo("vendas");
+    }
+
+    @Test
+    void dispatchWithHandoffEmitsBothEvents() {
+        Conversation conversation = newConversation();
+        HandoffDecision handoff = new HandoffDecision(HandoffReason.KB_MISS, "sem evidencia", null);
+
+        dispatcher.dispatch(baseRequest(conversation).handoff(handoff).build());
+
+        assertThat(events.publishedEvents()).extracting(e -> e.type())
+                .containsExactlyInAnyOrder("reply.generated", "handoff.requested");
+    }
+
+    @Test
+    void dispatchRunsInsideTheTransactionRunnerExactlyOnce() {
+        Conversation conversation = newConversation();
+
+        dispatcher.dispatch(baseRequest(conversation).build());
+
+        assertThat(tx.invocations()).isEqualTo(1);
+    }
+
+    @Test
+    void eventsCarryTheOccurredAtFromTheInjectedClock() {
+        Conversation conversation = newConversation();
+
+        dispatcher.dispatch(baseRequest(conversation).build());
+
+        assertThat(events.publishedEvents()).allSatisfy(
+                e -> assertThat(e.occurredAt()).isEqualTo(Instant.parse("2026-11-30T12:00:00Z")));
+    }
+}
