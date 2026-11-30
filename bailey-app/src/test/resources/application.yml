@@ -29,3 +29,10 @@ bailey:
       max-message-length: 600
       min-confidence-when-strict: 0.6
     max-tool-iterations: 2
+  # Generoso de proposito: os testes que sobem o contexto completo fazem
+  # poucas chamadas por metodo e nao devem ser bloqueados por rate limit
+  # (RateLimitFilterChainTest usa @TestPropertySource para testar o 429
+  # de verdade, com um valor baixo isolado do resto).
+  rate-limit:
+    capacity: 1000
+    refill-period: PT1M

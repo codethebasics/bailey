@@ -46,6 +46,7 @@
         <json-schema-validator.version>3.0.9</json-schema-validator.version>
         <logstash-logback-encoder.version>9.0</logstash-logback-encoder.version>
         <wiremock.version>3.13.2</wiremock.version>
+        <bucket4j.version>8.21.0</bucket4j.version>
     </properties>
 
     <dependencyManagement>
@@ -110,6 +111,11 @@
                 <groupId>org.wiremock</groupId>
                 <artifactId>wiremock</artifactId>
                 <version>${wiremock.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.bucket4j</groupId>
+                <artifactId>bucket4j_jdk17-core</artifactId>
+                <version>${bucket4j.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

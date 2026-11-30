@@ -123,7 +123,7 @@ resumos diferentes.
 - [x] Spring Security: filtro de API key (hash, escopos, `botIds`
       permitidos) — `feature/security-api-key`
 - [x] Tabela `api_keys` + migração Flyway — `feature/flyway-api-keys`
-- [ ] Rate limit por chave (Bucket4j) — `feature/api-rate-limit`
+- [x] Rate limit por chave (Bucket4j) — `feature/api-rate-limit`
 - [ ] Erros no padrão RFC 9457 (`ProblemDetail`) —
       `feature/api-problem-details`
 - [ ] Logging estruturado real: MDC (`traceId`, `botId`, `conversationId`) +
@@ -658,6 +658,35 @@ código sem depender da sessão de chat que o gerou.
   não existe ainda — M1 assume que alguém insere a linha em `api_keys`
   manualmente. Rate limit por chave é o próximo item
   (`feature/api-rate-limit`).
+
+### `feature/api-rate-limit`
+
+- **Motivo:** uma chave de API comprometida ou um cliente com bug (retry
+  em loop) conseguia martelar `/v1/messages` sem limite — cada chamada
+  custa uma ida ao LLM.
+- **Resolve:**
+  - `RateLimitProperties` (`bailey.rate-limit.capacity` /
+    `refill-period`) + `RateLimitConfiguration` seguem o mesmo par
+    properties/configuration de `BotProperties`/`BotConfiguration`.
+    Default de produção: 60 requisições/minuto por chave
+    (`application.yml`); o teste usa 1000/min para não interferir nos
+    MockMvc existentes.
+  - `RateLimitFilter`: um token bucket (Bucket4j,
+    `com.bucket4j:bucket4j_jdk17-core`) em memória por chave autenticada
+    (`SecurityContextHolder`, mesmo nome usado por
+    `ApiKeyAuthenticationFilter`). Roda depois do
+    `ApiKeyAuthenticationFilter` na cadeia — só limita quem já foi
+    autenticado; requisição anônima não é limitada aqui (vai cair no 401
+    de autorização de todo jeito). Excedeu o bucket → `429` sem passar
+    pelo resto da cadeia.
+  - `RateLimitFilterChainTest` prova o 429 de verdade contra a cadeia
+    real do Spring Security, isolado num contexto próprio
+    (`@TestPropertySource` com `capacity=1`) para não compartilhar o
+    bucket em memória com `SecurityFilterChainTest`.
+- **Escopo adiado (deliberado):** bucket é local ao processo — M1 é uma
+  única instância. Escalar horizontalmente exigiria um backend
+  compartilhado (Redis, que o Bucket4j também suporta), fora do escopo
+  de M1.
 
 ### Migração do documento para dentro do repositório
 
