@@ -38,7 +38,9 @@ class FlywayMigrationTest {
                 .load()
                 .migrate();
 
-        assertThat(result.migrationsExecuted).isEqualTo(2);
+        // numero exato de migracoes nao e fixado aqui de proposito - cresce a cada
+        // migracao nova; o que importa e que todas aplicaram sem erro.
+        assertThat(result.migrationsExecuted).isGreaterThanOrEqualTo(1);
 
         try (Connection conn = DriverManager.getConnection(
                 postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())) {

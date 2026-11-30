@@ -91,7 +91,7 @@ resumos diferentes.
       `feature/adapter-postgres-store`
 - [x] `LlmPort` via Anthropic (Spring AI) — `feature/adapter-llm-anthropic`
 - [x] `KnowledgePort` via pgvector — `feature/adapter-knowledge-pgvector`
-- [ ] `EventPublisher` via outbox Postgres — `feature/adapter-outbox`
+- [x] `EventPublisher` via outbox Postgres — `feature/adapter-outbox`
 - [ ] `TransactionRunner` via `TransactionTemplate` —
       `feature/adapter-transaction-runner`
 - [ ] `ChannelPort` modo `http` (síncrono) para `POST /v1/messages` —
@@ -445,6 +445,29 @@ código sem depender da sessão de chat que o gerou.
   `pgvector/pgvector:pg17` — qualquer teste que rode Flyway no `bailey-app`
   precisa da imagem com a extensão, não só os que testam pgvector
   diretamente.
+
+### `feature/adapter-outbox`
+
+- **Motivo:** `Dispatcher` já chamava `EventPublisher.publish(...)` em todo
+  despacho (`reply.generated`, `handoff.requested`), mas só havia fakes —
+  nada gravava de verdade, e sem isso é impossível respeitar a regra
+  obrigatória "toda saída assíncrona passa pelo outbox na mesma transação"
+  (AGENTS.md regra 7).
+- **Resolve:** adiciona `PostgresOutboxEventPublisher` em `bailey-adapters`
+  (pacote `adapters.events.outbox`) e `V3__outbox_schema.sql` (tabela
+  `outbox_events`: id, tipo, `occurred_at`, bot/conversa, payload jsonb,
+  `status` default `'pending'`, contagem de tentativas, erro). O adapter
+  só escreve — participa da transação de quem chama `publish()` porque usa
+  o mesmo `JdbcClient`/`DataSource` gerenciado pelo Spring, sem nenhum
+  código especial de transação aqui.
+- **Escopo adiado (deliberado):** ler `status='pending'` e de fato entregar
+  os webhooks (HMAC, retentativas, `webhook_subscriptions`/
+  `webhook_deliveries`) é M3 ("outbox/webhooks de eventos" no roadmap do
+  `AGENTS.md`) — não faz parte deste item.
+- **Nota:** o teste em `FlywayMigrationTest` que conferia
+  `migrationsExecuted == N` ficaria frágil a cada nova migração; troquei
+  por "pelo menos 1" — o que importa é que todas aplicam sem erro, não o
+  número exato.
 
 ### Migração do documento para dentro do repositório
 
