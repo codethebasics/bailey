@@ -128,7 +128,7 @@ resumos diferentes.
       `feature/api-problem-details`
 - [x] Logging estruturado real: MDC (`traceId`, `botId`, `conversationId`) +
       mascaramento de PII no Logback — `feature/observability-logging`
-- [ ] `application.yml` de produção (datasource real, segredos via env) —
+- [x] `application.yml` de produção (datasource real, segredos via env) —
       `feature/infra-datasource-config`
 - [ ] Validar `docker-compose` local de ponta a ponta —
       `feature/infra-docker-validation`
@@ -762,6 +762,42 @@ código sem depender da sessão de chat que o gerou.
   (`Contact.name`) — não há um padrão determinístico pra reconhecer um
   nome próprio por regex sem arriscar mascarar texto legítimo; fica para
   quando houver um caso concreto de vazamento.
+
+### `feature/infra-datasource-config`
+
+- **Motivo:** ao investigar o `application.yml` de produção, apareceram
+  três lacunas reais (não hipotéticas — confirmadas lendo o bytecode dos
+  autoconfigures do Spring AI): `spring.ai.anthropic.api-key` e
+  `spring.ai.openai.api-key` não têm *nenhum* default na biblioteca (a
+  aplicação nunca mandou credencial nenhuma pro provedor de IA até
+  agora); e nada excluía `OpenAiChatAutoConfiguration` nem
+  `DbSchedulerAutoConfiguration` em produção — este último tentaria usar
+  uma tabela `scheduled_tasks` que não existe em nenhuma migração (
+  `JobScheduler` é explicitamente "sem adapter necessário para M1").
+- **Resolve:**
+  - `spring.datasource.url`/`username` passam a vir de `DB_URL`/
+    `DB_USERNAME` (com default de dev local); `password` continua sem
+    default (`DB_PASSWORD`), falha rápido se não configurado — AGENTS.md
+    regra 11 (segredo só por variável de ambiente, nunca em texto no
+    `application.yml` versionado — a chave do YAML é só a *referência*
+    `${VAR}`, nunca o valor).
+  - `spring.ai.anthropic.api-key: ${ANTHROPIC_API_KEY}` e
+    `spring.ai.openai.api-key: ${OPENAI_API_KEY}` — o OpenAI é usado só
+    para embeddings (pgvector), já que a Anthropic não tem API de
+    embeddings própria (ver comentário em `V2__pgvector_schema.sql`).
+  - `spring.autoconfigure.exclude` em produção ganha os autoconfigures
+    do OpenAI que não usamos (chat/áudio/imagem/moderação) e o
+    `DbSchedulerAutoConfiguration` — mantém só `AnthropicChatAutoConfiguration`,
+    `OpenAiEmbeddingAutoConfiguration` e `PgVectorStoreAutoConfiguration`
+    ativos, que é exatamente o que M1 usa.
+  - `spring.ai.vectorstore.pgvector.initialize-schema: false` explícito
+    (AGENTS.md regra 13) — o default da biblioteca já é `false` nesta
+    versão, mas fica declarado para não depender disso silenciosamente
+    numa atualização futura do Spring AI.
+  - `ProductionApplicationYmlTest` carrega o `application.yml` real
+    (`YamlPropertySourceLoader`, não uma cópia/reimplementação) e prova:
+    nenhum segredo literal, defaults de dev corretos, exclusões certas e
+    o flag do pgvector desligado.
 
 ### Migração do documento para dentro do repositório
 
