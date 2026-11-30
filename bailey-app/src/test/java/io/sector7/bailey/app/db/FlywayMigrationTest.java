@@ -117,6 +117,57 @@ class FlywayMigrationTest {
         }
     }
 
+    @Test
+    void apiKeysTableStoresHashScopesAndAllowedBotsWithUniqueHash() throws Exception {
+        Flyway.configure()
+                .dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
+                .locations("classpath:db/migration")
+                .load()
+                .migrate();
+
+        try (Connection conn = DriverManager.getConnection(
+                postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())) {
+            conn.setAutoCommit(false);
+
+            try (PreparedStatement insertBot = conn.prepareStatement(
+                    "INSERT INTO bots (id, name) VALUES ('clinica-sorriso', 'Assistente Clinica Sorriso')")) {
+                insertBot.executeUpdate();
+            }
+
+            UUID apiKeyId = UUID.randomUUID();
+            try (PreparedStatement insertKey = conn.prepareStatement(
+                    "INSERT INTO api_keys (id, name, key_hash, scopes, bot_ids) "
+                            + "VALUES (?, 'chave-n8n', 'hash-abc', ?, ?)")) {
+                insertKey.setObject(1, apiKeyId);
+                insertKey.setArray(2, conn.createArrayOf("text", new String[] {"messages:write"}));
+                insertKey.setArray(3, conn.createArrayOf("text", new String[] {"clinica-sorriso"}));
+                insertKey.executeUpdate();
+            }
+
+            conn.commit();
+
+            try (PreparedStatement select = conn.prepareStatement(
+                    "SELECT revoked_at, last_used_at FROM api_keys WHERE id = ?")) {
+                select.setObject(1, apiKeyId);
+                try (ResultSet rs = select.executeQuery()) {
+                    assertThat(rs.next()).isTrue();
+                    assertThat(rs.getTimestamp("revoked_at")).isNull();
+                    assertThat(rs.getTimestamp("last_used_at")).isNull();
+                }
+            }
+
+            try (PreparedStatement duplicateHash = conn.prepareStatement(
+                    "INSERT INTO api_keys (id, name, key_hash, scopes, bot_ids) "
+                            + "VALUES (?, 'outra-chave', 'hash-abc', ?, ?)")) {
+                duplicateHash.setObject(1, UUID.randomUUID());
+                duplicateHash.setArray(2, conn.createArrayOf("text", new String[] {"messages:write"}));
+                duplicateHash.setArray(3, conn.createArrayOf("text", new String[] {"clinica-sorriso"}));
+
+                assertThat(catchSqlState(duplicateHash)).startsWith("23"); // violacao de unicidade (key_hash)
+            }
+        }
+    }
+
     private static String catchSqlState(PreparedStatement statement) {
         try {
             statement.executeUpdate();
