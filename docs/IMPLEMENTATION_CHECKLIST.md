@@ -70,9 +70,11 @@ resumos diferentes.
 - [x] **Guardrails**: valida schema de saída, bloqueia afirmação factual sem
       evidência, limita tamanho/quantidade de mensagens, retry com instrução
       corretiva — `feature/pipeline-guardrails`
-- [ ] **Dispatcher**: persiste resposta, decide canal vs. cérebro, executa
-      handoff, grava eventos no outbox na mesma transação —
-      `feature/pipeline-dispatcher`
+- [x] **Dispatcher**: persiste resposta, executa handoff, grava eventos no
+      outbox na mesma transação — `feature/pipeline-dispatcher`. Escopo
+      desta rodada é só o modo cérebro (M1); o envio por `ChannelPort`
+      (modo canal) fica para quando o canal WhatsApp existir (M2) — ver
+      histórico abaixo.
 - [ ] Caso de uso `HandleInboundMessage` orquestrando o pipeline completo
       (Ingest → Policies → Agent → Guardrails → Dispatcher) —
       `feature/handle-inbound-message`
@@ -286,6 +288,29 @@ código sem depender da sessão de chat que o gerou.
   decide o que fazer com uma rejeição (retry corretivo ou resposta segura
   + transbordo) — isso cabe a quem orquestra o pipeline
   (`HandleInboundMessage`, próximo item). Coberto por TDD.
+
+### `feature/pipeline-dispatcher`
+
+- **Motivo:** depois do **Guardrails** aprovar uma resposta, nada ainda a
+  persistia de fato, nem decidia o transbordo, nem emitia os eventos de
+  domínio — sem isso, uma retentativa da mesma mensagem (idempotência)
+  nunca encontraria uma resposta anterior, e um `HandoffDecision` vindo das
+  Policies ou do Agent nunca chegava a abrir um ticket de verdade.
+- **Resolve:** adiciona `Dispatcher`/`DispatchRequest` em
+  `io.sector7.bailey.core.pipeline`. Dentro de uma única
+  `TransactionRunner.inTransaction`: se há `HandoffDecision`, transiciona a
+  `Conversation` para `HANDOFF_PENDING`, abre o ticket via `HandoffPort` e
+  emite `handoff.requested`; sempre persiste a resposta via
+  `ConversationStore.recordIdempotentReply` (fecha o ciclo com o que o
+  **Ingest** já verificava) e emite `reply.generated`; publica os eventos
+  via `EventPublisher`. `occurredAt` dos eventos vem de um `Clock` injetado
+  (convenção do `AGENTS.md`), não de `Instant.now()`. Coberto por TDD.
+- **Escopo adiado (não é retrabalho, é decisão deliberada):** o envio pelo
+  `ChannelPort` ("modo canal", ex. WhatsApp) não está aqui — M1 só tem o
+  canal `http` síncrono, e `ChannelPort` ainda não tem nenhum adaptador
+  implementado. Quando o canal WhatsApp existir (M2), decidir se isso entra
+  no próprio `Dispatcher` ou numa camada acima dele que sabe escolher o
+  `ChannelPort` certo pelo `source.kind()`.
 
 ### Migração do documento para dentro do repositório
 
