@@ -13,6 +13,9 @@ import io.sector7.bailey.core.domain.SourceRef;
 import io.sector7.bailey.core.pipeline.BotConfig;
 import io.sector7.bailey.core.pipeline.HandleInboundMessage;
 import io.sector7.bailey.core.port.ChannelPort;
+import io.sector7.bailey.core.port.OptimisticLockException;
+import io.sector7.bailey.core.port.PermanentException;
+import io.sector7.bailey.core.port.TransientException;
 import io.sector7.bailey.core.port.ValidationException;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,6 +33,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -125,5 +129,54 @@ class MessagesControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.detail").value("Campo obrigatorio ausente: bot_id"));
+    }
+
+    @Test
+    void concurrentConversationUpdateReturnsConflictProblemDetail() throws Exception {
+        InboundMessage message = messageWithReplyMode("sync");
+        when(httpChannelPort.parseWebhook(any())).thenReturn(List.of(message));
+        when(handleInboundMessage.handle(eq(message), anyString(), eq(botConfig)))
+                .thenThrow(new OptimisticLockException("Versao desatualizada"));
+
+        mockMvc.perform(post("/v1/messages")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+    }
+
+    @Test
+    void transientProviderFailureReturnsServiceUnavailableProblemDetail() throws Exception {
+        InboundMessage message = messageWithReplyMode("sync");
+        when(httpChannelPort.parseWebhook(any())).thenReturn(List.of(message));
+        when(handleInboundMessage.handle(eq(message), anyString(), eq(botConfig)))
+                .thenThrow(new TransientException("timeout no provedor de IA"));
+
+        mockMvc.perform(post("/v1/messages")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+    }
+
+    @Test
+    void permanentProviderFailureReturnsBadGatewayProblemDetail() throws Exception {
+        InboundMessage message = messageWithReplyMode("sync");
+        when(httpChannelPort.parseWebhook(any())).thenReturn(List.of(message));
+        when(handleInboundMessage.handle(eq(message), anyString(), eq(botConfig)))
+                .thenThrow(new PermanentException("credencial do provedor invalida"));
+
+        mockMvc.perform(post("/v1/messages")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadGateway())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+    }
+
+    @Test
+    void unsupportedMethodReturnsProblemDetailToo() throws Exception {
+        mockMvc.perform(get("/v1/messages"))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
     }
 }
