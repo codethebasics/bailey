@@ -89,7 +89,7 @@ resumos diferentes.
       (feita antes do adapter abaixo: o adapter precisa das tabelas existirem)
 - [x] `ConversationStore` via Postgres (`JdbcClient`) —
       `feature/adapter-postgres-store`
-- [ ] `LlmPort` via Anthropic (Spring AI) — `feature/adapter-llm-anthropic`
+- [x] `LlmPort` via Anthropic (Spring AI) — `feature/adapter-llm-anthropic`
 - [ ] `KnowledgePort` via pgvector — `feature/adapter-knowledge-pgvector`
 - [ ] `EventPublisher` via outbox Postgres — `feature/adapter-outbox`
 - [ ] `TransactionRunner` via `TransactionTemplate` —
@@ -385,6 +385,29 @@ código sem depender da sessão de chat que o gerou.
   configurado neste projeto, todo teste (unitário ou de integração com
   Testcontainers) precisa terminar em `Test`/`Tests` para entrar
   automaticamente no `./mvnw verify`.
+
+### `feature/adapter-llm-anthropic`
+
+- **Motivo:** `Agent` já sabia orquestrar um `LlmPort`, mas nenhuma
+  implementação real existia — sem ela, o bot não conseguia de fato
+  conversar com um modelo de IA.
+- **Resolve:** adiciona `AnthropicLlmPort` em `bailey-adapters` (pacote
+  `adapters.llm.anthropic`), usando Spring AI 2.0 sobre o SDK oficial da
+  Anthropic. Decisão chave: em vez de forçar uma "tool" de resposta para
+  conseguir JSON estruturado, usa o recurso nativo
+  `AnthropicChatOptions#outputSchema` (Spring AI 2.0 expõe
+  `StructuredOutputChatOptions` para isso) — mais simples e é exatamente
+  para esse caso que o recurso existe. O histórico (`List<LlmMessage>`) é
+  convertido para `SystemMessage`/`UserMessage`/`AssistantMessage`; como a
+  API da Anthropic só aceita um bloco de sistema por conversa, papéis
+  `SYSTEM`/`TOOL` que aparecem no meio do histórico (ex.: retentativa
+  corretiva dos Guardrails) entram como mensagem de usuário, marcados.
+- **Escopo adiado (deliberado):** o schema de saída só cobre
+  texto + confiança + handoff; chamada nativa de ferramentas do Claude
+  (`tool_use`) fica para quando existir um `ToolPort` concreto (M4) — por
+  isso `LlmResponse.toolCalls()` aqui sempre vem vazio. Nenhum teste chama
+  a API real (`AGENTS.md`): `AnthropicLlmPortTest` usa um `ChatModel` duble
+  local, provando a montagem do prompt e o parse da resposta estruturada.
 
 ### Migração do documento para dentro do repositório
 
