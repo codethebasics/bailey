@@ -163,7 +163,7 @@ pipeline primeiro (testável com fakes), adapter real depois.
 
 - [x] `JobScheduler` real sobre `db-scheduler` + migração Flyway para a
       tabela que a biblioteca espera — `feature/adapter-job-scheduler`
-- [ ] `WhatsAppCloudChannelAdapter`: `parseWebhook` (payload da Meta →
+- [x] `WhatsAppCloudChannelAdapter`: `parseWebhook` (payload da Meta →
       `InboundMessage`), `verifyWebhook` (assinatura HMAC), `send` de
       mensagem de texto livre — `feature/adapter-channel-whatsappcloud`
 - [ ] `send()` respeitando a janela de 24 h (mensagem livre dentro da
@@ -1089,6 +1089,56 @@ código sem depender da sessão de chat que o gerou.
   de verdade, com o handler que lê o lote e chama
   `HandleInboundMessage.processBufferedTurn`, fica para quando essas
   peças existirem.
+
+### `feature/adapter-channel-whatsappcloud` (M2)
+
+- **Motivo:** `ChannelPort` (M1) tinha contrato mas nenhuma implementação
+  real de canal externo — sem isso, `JobScheduler`/`Buffer` não têm
+  nenhuma mensagem de verdade para processar.
+- **Resolve:** `WhatsAppCloudChannelAdapter` (novo, `bailey-adapters`)
+  implementa os três métodos de verdade do contrato (templates/janela de
+  24h e config por conta ficam para os próximos dois itens do
+  checklist):
+  - `parseWebhook`: le o envelope oficial da Meta
+    (`entry[].changes[].value.{contacts,messages}`) e normaliza para
+    `InboundMessage`, cobrindo `text`, `image`, `audio` e `document`.
+    Para mídia, a referência usada em `MediaRef.url` é sempre o endpoint
+    de consulta da Graph API a partir do `id` opaco
+    (`{graphBaseUrl}/{apiVersion}/{mediaId}`), não o campo `url` que a
+    Meta vem adicionando ao payload — esse campo está em rollout gradual
+    desde 12/11/2025 e "pode não estar disponível imediatamente" (doc.
+    oficial da Meta), então não é uma base confiável para todas as
+    contas; de qualquer forma os dois caminhos exigem o access token
+    para baixar o conteúdo, e resolver isso em bytes de fato é
+    responsabilidade de quem consome (`SpeechToTextPort`/`VisionPort`,
+    itens seguintes), não deste adapter.
+  - `verifyWebhook`: HMAC-SHA256 do corpo bruto da requisição com o app
+    secret, comparado (`MessageDigest.isEqual`, à prova de timing
+    attack) contra o header `X-Hub-Signature-256` (prefixo `sha256=`).
+  - `send`: `POST {graphBaseUrl}/{apiVersion}/{phoneNumberId}/messages`
+    só para `ReplyPart.Text` (demais variantes lançam
+    `UnsupportedOperationException` — `capabilities()` retorna tudo
+    falso de propósito, nada disso está implementado ainda).
+- **Descoberta real, só visível rodando contra um HTTP de verdade (WireMock):**
+  a primeira versão de `send()` montava a URL da Graph API como string
+  absoluta (`"https://graph.facebook.com/..."`) dentro de
+  `restClient.post().uri(...)`; um `RestClient` com `baseUrl` apontando
+  pro WireMock **não tem efeito** quando a URI passada já é absoluta —
+  o teste batia de verdade em `graph.facebook.com` (voltou um erro real
+  da Meta, "Invalid OAuth access token", com `fbtrace_id`). Corrigido
+  extraindo `graphBaseUrl` como parâmetro do construtor (produção usa
+  `https://graph.facebook.com`; o teste aponta pro WireMock).
+- **Ajuste de build (não-óbvio):** `org.wiremock:wiremock` depende por
+  padrão de um servidor Jetty 11, mas o BOM do Spring Boot 4 gerencia
+  `jetty-server`/`jetty-http`/`jetty-io` em 12.x sem gerenciar os
+  artefatos `jetty-servlet`/`jetty-webapp` (que ficam em 11.x) —
+  classpath misto, o `HttpServerFactoryLoader` do WireMock não encontra
+  implementação válida. Troca: `wiremock-jetty12` no lugar do Jetty 11
+  padrão (com exclusions no `wiremock` para não trazer os dois), mais
+  `org.eclipse.jetty.ee10:*` fixado na mesma `${jetty.version}` do BOM
+  (o `wiremock-jetty12` declara esses artefatos na própria versão,
+  12.0.30, que não combina com o `jetty-util` 12.1.15 do BOM —
+  `NoSuchMethodError` em tempo de execução até alinhar as duas).
 
 ---
 

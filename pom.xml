@@ -111,6 +111,55 @@
                 <groupId>org.wiremock</groupId>
                 <artifactId>wiremock</artifactId>
                 <version>${wiremock.version}</version>
+                <exclusions>
+                    <!-- Servidor Jetty 11 padrao do WireMock colide com o Jetty 12
+                         que o BOM do Spring Boot 4 gerencia (jetty-server/http/io ficam
+                         em 12.x, jetty-servlet/webapp ficam em 11.x -> classpath misto,
+                         HttpServerFactoryLoader do WireMock nao acha implementacao
+                         valida). Trocado por wiremock-jetty12 abaixo. -->
+                    <exclusion>
+                        <groupId>org.eclipse.jetty</groupId>
+                        <artifactId>jetty-servlet</artifactId>
+                    </exclusion>
+                    <exclusion>
+                        <groupId>org.eclipse.jetty</groupId>
+                        <artifactId>jetty-servlets</artifactId>
+                    </exclusion>
+                    <exclusion>
+                        <groupId>org.eclipse.jetty</groupId>
+                        <artifactId>jetty-webapp</artifactId>
+                    </exclusion>
+                    <exclusion>
+                        <groupId>org.eclipse.jetty.http2</groupId>
+                        <artifactId>http2-server</artifactId>
+                    </exclusion>
+                </exclusions>
+            </dependency>
+            <dependency>
+                <groupId>org.wiremock</groupId>
+                <artifactId>wiremock-jetty12</artifactId>
+                <version>${wiremock.version}</version>
+            </dependency>
+            <!-- wiremock-jetty12 declara org.eclipse.jetty.ee10:* na sua propria
+                 versao (12.0.30); o BOM do Spring Boot gerencia jetty.version
+                 (12.1.15) mas nao esses artefatos ee10 especificos, deixando
+                 jetty-util num major.minor e jetty-ee10-servlet noutro ->
+                 NoSuchMethodError em tempo de execucao. Alinhado aqui na mesma
+                 ${jetty.version} do BOM. -->
+            <dependency>
+                <groupId>org.eclipse.jetty.ee10</groupId>
+                <artifactId>jetty-ee10-servlet</artifactId>
+                <version>${jetty.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.eclipse.jetty.ee10</groupId>
+                <artifactId>jetty-ee10-servlets</artifactId>
+                <version>${jetty.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.eclipse.jetty.ee10</groupId>
+                <artifactId>jetty-ee10-webapp</artifactId>
+                <version>${jetty.version}</version>
             </dependency>
             <dependency>
                 <groupId>com.bucket4j</groupId>
