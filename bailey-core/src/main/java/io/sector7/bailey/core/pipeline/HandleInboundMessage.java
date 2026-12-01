@@ -13,6 +13,7 @@ import io.sector7.bailey.core.port.LlmRole;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -37,18 +38,43 @@ public final class HandleInboundMessage {
     private final Guardrails guardrails;
     private final Dispatcher dispatcher;
     private final Clock clock;
+    private final @Nullable Buffer buffer;
+    private final @Nullable Duration debounceWindow;
 
     public HandleInboundMessage(Ingest ingest, Policies policies, Agent agent, Guardrails guardrails,
                                  Dispatcher dispatcher, Clock clock) {
+        this(ingest, policies, agent, guardrails, dispatcher, clock, null, null);
+    }
+
+    /**
+     * @param buffer         so necessario quando {@code handle(..., true)} e usado (modo
+     *                       canal, ARCHITECTURE.md secao 6.2); {@code null} no modo sincrono.
+     * @param debounceWindow janela de debounce; {@code null} junto com {@code buffer == null}.
+     */
+    public HandleInboundMessage(Ingest ingest, Policies policies, Agent agent, Guardrails guardrails,
+                                 Dispatcher dispatcher, Clock clock, @Nullable Buffer buffer, @Nullable Duration debounceWindow) {
         this.ingest = Objects.requireNonNull(ingest, "ingest");
         this.policies = Objects.requireNonNull(policies, "policies");
         this.agent = Objects.requireNonNull(agent, "agent");
         this.guardrails = Objects.requireNonNull(guardrails, "guardrails");
         this.dispatcher = Objects.requireNonNull(dispatcher, "dispatcher");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.buffer = buffer;
+        this.debounceWindow = debounceWindow;
     }
 
     public Optional<OutboundReply> handle(InboundMessage message, String traceId, BotConfig config) {
+        return handle(message, traceId, config, false);
+    }
+
+    /**
+     * @param bufferingEnabled modo canal (ARCHITECTURE.md secao 6.2): uma decisao
+     *                         {@code Continue} das Politicas agenda o debounce em vez de
+     *                         chamar o Agente direto. Decisoes deterministicas (bloqueio,
+     *                         aviso, transbordo por palavra-chave) despachiam imediatamente
+     *                         de qualquer forma - so a chamada ao LLM espera o lote.
+     */
+    public Optional<OutboundReply> handle(InboundMessage message, String traceId, BotConfig config, boolean bufferingEnabled) {
         Objects.requireNonNull(message, "message");
         Objects.requireNonNull(traceId, "traceId");
         Objects.requireNonNull(config, "config");
@@ -72,8 +98,32 @@ public final class HandleInboundMessage {
             case PolicyDecision.RequestHandoff requestHandoff -> Optional.of(dispatchReply(
                     message, conversation, List.of(new ReplyPart.Text(TRANSBORDO_ACK)),
                     new HandoffDecision(requestHandoff.reason(), requestHandoff.summary(), null), List.of()));
-            case PolicyDecision.Continue ignored -> Optional.of(runAgent(message, conversation, config, 0));
+            case PolicyDecision.Continue ignored -> bufferingEnabled
+                    ? deferToBuffer(conversation)
+                    : Optional.of(runAgent(message, conversation, config, 0));
         };
+    }
+
+    private Optional<OutboundReply> deferToBuffer(Conversation conversation) {
+        if (buffer == null || debounceWindow == null) {
+            throw new IllegalStateException(
+                    "handle(..., bufferingEnabled=true) exige um Buffer - construa HandleInboundMessage com o construtor que recebe Buffer/Duration");
+        }
+        buffer.schedule(conversation, clock.instant(), debounceWindow);
+        return Optional.empty();
+    }
+
+    /**
+     * Retoma o processamento depois que o job de debounce dispara
+     * (feature/adapter-job-scheduler): Ingest/Politicas ja rodaram para
+     * cada mensagem do lote quando elas chegaram; so falta Agente ->
+     * Guardrails -> Dispatcher para o turno combinado.
+     */
+    public OutboundReply processBufferedTurn(Conversation conversation, InboundMessage combinedMessage, BotConfig config) {
+        Objects.requireNonNull(conversation, "conversation");
+        Objects.requireNonNull(combinedMessage, "combinedMessage");
+        Objects.requireNonNull(config, "config");
+        return runAgent(combinedMessage, conversation, config, 0);
     }
 
     private OutboundReply runAgent(InboundMessage message, Conversation conversation, BotConfig config, int retryCount) {

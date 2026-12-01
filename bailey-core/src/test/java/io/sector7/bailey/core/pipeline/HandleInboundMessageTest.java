@@ -17,6 +17,7 @@ import io.sector7.bailey.core.port.LlmResponse;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -40,9 +41,11 @@ class HandleInboundMessageTest {
     private final Agent agent = new Agent(llm, knowledge);
     private final Guardrails guardrails = new Guardrails();
     private final Dispatcher dispatcher = new Dispatcher(store, handoffPort, events, tx, clock);
+    private final InMemoryJobScheduler jobScheduler = new InMemoryJobScheduler();
+    private final Buffer buffer = new Buffer(jobScheduler);
 
     private final HandleInboundMessage handler =
-            new HandleInboundMessage(ingest, policies, agent, guardrails, dispatcher, clock);
+            new HandleInboundMessage(ingest, policies, agent, guardrails, dispatcher, clock, buffer, Duration.ofSeconds(6));
 
     private final BotId botId = new BotId("clinica-sorriso");
     private final SourceRef source = new SourceRef("http", null, "n8n-exec-1");
@@ -170,5 +173,55 @@ class HandleInboundMessageTest {
         assertThat(result.get().handoff().reason()).isEqualTo(HandoffReason.POLICY);
         assertThat(result.get().messages()).isNotEmpty();
         assertThat(llm.callCount()).isEqualTo(2);
+    }
+
+    @Test
+    void withBufferingEnabledAContinueDecisionSchedulesADebounceJobInsteadOfCallingTheAgent() {
+        Optional<OutboundReply> result = handler.handle(
+                message("msg-1", "Vocês atendem sábado?"), "trace-1", baseConfig().build(), true);
+
+        assertThat(result).isEmpty();
+        assertThat(llm.callCount()).isZero();
+        assertThat(jobScheduler.scheduledJobs()).hasSize(1);
+    }
+
+    @Test
+    void withBufferingEnabledATransbordoKeywordStillDispatchesImmediately() {
+        // decisoes deterministicas das Politicas nao esperam o debounce - so a chamada
+        // ao Agente (que precisa do lote completo) e afetada pelo buffer.
+        Optional<OutboundReply> result = handler.handle(
+                message("msg-1", "quero falar com atendente"), "trace-1", baseConfig().build(), true);
+
+        assertThat(result).isPresent();
+        assertThat(result.get().handoff().reason()).isEqualTo(HandoffReason.USER_REQUEST);
+        assertThat(jobScheduler.scheduledJobs()).isEmpty();
+    }
+
+    @Test
+    void withBufferingEnabledHumanActiveStillBlocksSilentlyWithoutSchedulingAnything() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+        Conversation pending = store.save(conversation.withState(ConversationState.HANDOFF_PENDING));
+        store.save(pending.withState(ConversationState.HUMAN_ACTIVE));
+
+        Optional<OutboundReply> result = handler.handle(
+                message("msg-1", "oi"), "trace-1", baseConfig().build(), true);
+
+        assertThat(result).isEmpty();
+        assertThat(jobScheduler.scheduledJobs()).isEmpty();
+    }
+
+    @Test
+    void processBufferedTurnRunsTheAgentDirectlyForAnAlreadyKnownConversation() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+        knowledge.withChunks(List.of(new KnowledgeChunk("doc-1", "Atendemos sabado das 8h as 12h.", 0.9, java.util.Map.of())));
+        llm.willReturn(new LlmResponse(List.of(new ReplyPart.Text("Atendemos sim!")), List.of(), 0.9, null));
+
+        InboundMessage combined = message("combined-turn-1", "oi\ntudo bem?\nvoces atendem sabado?");
+        OutboundReply reply = handler.processBufferedTurn(conversation, combined, baseConfig().build());
+
+        assertThat(reply.messages()).containsExactly(new ReplyPart.Text("Atendemos sim!"));
+        assertThat(llm.callCount()).isEqualTo(1);
     }
 }

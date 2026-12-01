@@ -78,9 +78,8 @@ resumos diferentes.
 - [x] Caso de uso `HandleInboundMessage` orquestrando o pipeline completo
       (Ingest → Policies → Agent → Guardrails → Dispatcher) —
       `feature/handle-inbound-message`
-- [ ] Buffer/debounce — **deliberadamente adiado para M2**, não é estrito
-      para M1 com canal `http` síncrono (o próprio roadmap do `AGENTS.md`
-      só exige buffer a partir de M2/WhatsApp) — `feature/pipeline-buffer`
+- [x] Buffer/debounce — **implementado em M2** (era deliberadamente
+      adiado no M1 — ver seção 6 abaixo) — `feature/pipeline-buffer`
 
 ## 3. Adapters — infraestrutura concreta
 
@@ -1007,6 +1006,32 @@ código sem depender da sessão de chat que o gerou.
   `lastPrompt()` do `StubChatModel`) recursivamente e falha se qualquer
   node `object` não declarar isso — pega essa classe inteira de erro sem
   precisar de uma chamada real (que só roda manualmente, `-Plive`).
+
+### `feature/pipeline-buffer` (M2)
+
+- **Motivo:** primeiro item do M2 — sem buffer/debounce, cada mensagem
+  "picada" do WhatsApp ("oi", "tudo bem?", "queria saber o preço")
+  dispararia uma chamada ao Agente cada, gerando respostas fragmentadas
+  e caras em vez de um turno só.
+- **Resolve:** `Buffer` (novo, core): só agenda/reagenda o job de
+  debounce via `JobScheduler` (porta já existia, sem uso até agora) —
+  não acumula texto, porque `JobScheduler` não tem leitura, só escrita;
+  quem concatena o lote é o handler do job
+  (`feature/adapter-job-scheduler`, próximo item). `HandleInboundMessage`
+  ganha `handle(..., bufferingEnabled)`: com o flag ligado, uma decisão
+  `Continue` das Políticas agenda o debounce em vez de chamar o Agente;
+  decisões deterministicas (bloqueio, aviso, transbordo por palavra-chave)
+  despacham na hora de qualquer forma — só a chamada cara ao LLM espera
+  o lote (ver ajuste documentado em `ARCHITECTURE.md` seção 6.2). Ganha
+  também `processBufferedTurn(conversation, combinedMessage, config)`,
+  chamado pelo handler do job quando o debounce dispara, reusando
+  `runAgent` direto (Ingest/Políticas já rodaram mensagem a mensagem).
+  Construtor antigo (sem `Buffer`/`Duration`) continua existindo,
+  intacto — `PipelineConfiguration` (bailey-app) não precisa mudar
+  nada ainda, porque não há `JobScheduler` real wired (próximo item).
+- **Escopo adiado (deliberado):** nenhuma mudança em `bailey-app` —
+  nada chama `handle(..., true)` de verdade ainda, só os testes deste
+  item usam um `Buffer` real contra um `JobScheduler` fake.
 
 ---
 

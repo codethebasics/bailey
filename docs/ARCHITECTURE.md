@@ -193,6 +193,14 @@ Cada mensagem passa pelas etapas abaixo. Cada etapa é uma classe do core com de
    - Usuários de WhatsApp mandam mensagens picadas ("oi", "tudo bem?", "queria saber o preço").
    - Agenda um job atrasado (padrão de 4 a 8 s) com id determinístico por conversa. Novas mensagens **reagendam** o mesmo job e o lote é processado junto.
    - Desativado no modo síncrono da API (seção 9).
+   - **Ajuste na implementação (M2):** as Políticas (passo 4) rodam
+     *antes* do buffer decidir, não depois — são deterministicas e
+     baratas, e um opt-out ou um pedido de atendente não deveriam
+     esperar a janela de debounce. Só a chamada ao Agente (a cara, a
+     que realmente se beneficia de ver o lote inteiro) é que fica
+     represada; decisões de Política continuam saindo na hora, mesmo em
+     modo canal. Ver `HandleInboundMessage.handle(..., bufferingEnabled)`
+     em `bailey-core`.
 3. **Processamento de mídia**
    - Áudio: `SpeechToTextPort` gera transcrição, que vira texto do turno (o original fica guardado).
    - Imagem: `VisionPort` gera descrição ou extração estruturada, ou a imagem vai direto ao LLM multimodal.
