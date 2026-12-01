@@ -140,7 +140,7 @@ resumos diferentes.
       `feature/e2e-m1-sync`
 - [x] Revisar `AGENTS.md`/`ARCHITECTURE.md`: marcar M1 como entregue, abrir
       decisões em aberto (seção 24) relevantes como ADR em `docs/adr/`
-- [ ] Criar a tag `m1-cerebro` (ver "Tags de entrega" abaixo)
+- [x] Criar a tag `m1-cerebro` (ver "Tags de entrega" abaixo)
 
 ---
 
