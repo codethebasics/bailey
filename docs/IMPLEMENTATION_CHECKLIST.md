@@ -135,7 +135,7 @@ resumos diferentes.
 
 ## 5. Entrega do marco M1 (Cérebro)
 
-- [ ] Teste de ponta a ponta do modo cérebro síncrono com Testcontainers
+- [x] Teste de ponta a ponta do modo cérebro síncrono com Testcontainers
       (Postgres + pgvector reais, `LlmPort` fake ou `-Plive` manual) —
       `feature/e2e-m1-sync`
 - [ ] Revisar `AGENTS.md`/`ARCHITECTURE.md`: marcar M1 como entregue, abrir
@@ -852,6 +852,28 @@ código sem depender da sessão de chat que o gerou.
   IA (exigiria credenciais reais, fora do que essa validação de infra
   deveria fazer — AGENTS.md reserva isso para testes manuais com
   `-Plive`).
+
+### `feature/e2e-m1-sync`
+
+- **Motivo:** cada peça do M1 já tinha teste próprio (adapters, pipeline,
+  security, Flyway via autoconfiguração), mas nenhum teste exercitava a
+  cadeia inteira junto — exatamente o tipo de lacuna que
+  `feature/infra-docker-validation` mostrou que existe mesmo com
+  cobertura unitária alta.
+- **Resolve:** `EndToEndSyncMessageTest` (`@SpringBootTest` completo +
+  Testcontainers Postgres real, migrado pela autoconfiguração real do
+  Flyway) prova `POST /v1/messages` de ponta a ponta: chave de API lida
+  de uma tabela `api_keys` de verdade, pipeline real
+  (Ingest → Policies → Agent → Guardrails → Dispatcher), persistência
+  real em `messages`/`conversations`. Só `ChatModel`/`VectorStore` são
+  fakes (`TestAiStubsConfiguration`) — nunca chama um provedor de IA
+  real. Dois cenários: (1) uma mensagem recebe a resposta do núcleo
+  (`strict=false` só para este teste — em modo estrito com o
+  `VectorStore` fake sempre vazio, o `Agent` desvia para handoff antes
+  de chamar o LLM, o que mascararia exatamente o caminho que este teste
+  existe para provar); (2) reenviar o mesmo `message.id` retorna a
+  resposta idempotente em vez de processar de novo (confirmado também
+  que `messages` não ganha uma segunda linha).
 
 ### Migração do documento para dentro do repositório
 
