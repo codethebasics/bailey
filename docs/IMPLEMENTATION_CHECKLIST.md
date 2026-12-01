@@ -155,7 +155,7 @@ pipeline primeiro (testável com fakes), adapter real depois.
       (ARCHITECTURE.md seção 6.2 — padrão de 4 a 8 s); **desativado** em
       `reply_mode: sync` (seção 9) — o modo cérebro continua processando
       direto, sem lote — `feature/pipeline-buffer`
-- [ ] Processamento de mídia (novo passo do pipeline, antes do Agente):
+- [x] Processamento de mídia (novo passo do pipeline, antes do Agente):
       áudio vira texto via `SpeechToTextPort`; imagem vira descrição via
       `VisionPort` ou segue direto pro LLM multimodal — `feature/pipeline-media`
 
@@ -1032,6 +1032,34 @@ código sem depender da sessão de chat que o gerou.
 - **Escopo adiado (deliberado):** nenhuma mudança em `bailey-app` —
   nada chama `handle(..., true)` de verdade ainda, só os testes deste
   item usam um `Buffer` real contra um `JobScheduler` fake.
+
+### `feature/pipeline-media` (M2)
+
+- **Motivo:** `InboundMessage` já suporta `AUDIO`/`IMAGE`/`DOCUMENT`
+  desde o domínio do M1, mas nada no pipeline sabia o que fazer com
+  eles — `Agent` sempre leu `message.text()`, que é `null` para esses
+  tipos (só `media` é obrigatório). Sem resolver isso, uma mensagem de
+  áudio/imagem chegaria vazia no Agente e nas Políticas (opt-out,
+  transbordo por palavra-chave nunca disparariam).
+- **Resolve:** `MediaProcessing` (novo, core): áudio vira texto via
+  `SpeechToTextPort.transcribe`; imagem vira descrição via
+  `VisionPort.describe`; `DOCUMENT` e mídia multimodal direta ao LLM
+  ficam fora de escopo (nenhuma porta cobre extração de documento hoje,
+  e multimodal direto exigiria mudar `LlmRequest`/`LlmMessage` — maior
+  que o que este item pede). Produz só uma cópia em memória com o
+  texto resolvido — nunca reescreve a mensagem persistida por `Ingest`
+  (o áudio/imagem original continua guardado, como pede
+  `ARCHITECTURE.md` seção 6.3).
+  `HandleInboundMessage.handle()` aplica a resolução logo depois do
+  Ingest, **antes** das Políticas — ordem que bate com a seção 6 do
+  `ARCHITECTURE.md` (3. mídia vem antes de 4. Políticas): diferente do
+  buffer (que não atrasa Políticas), aqui a ordem literal do documento
+  está certa, porque Políticas precisa do texto resolvido para
+  detectar opt-out/transbordo em mensagens de áudio.
+  Parâmetro `MediaProcessing` no construtor é opcional (`@Nullable`,
+  mesmo padrão do `Buffer`) — mensagens `TEXT` passam direto sem ele;
+  `PipelineConfiguration` (bailey-app) não precisa mudar, porque ainda
+  não há adapter de `SpeechToTextPort`/`VisionPort` (próximos itens).
 
 ---
 

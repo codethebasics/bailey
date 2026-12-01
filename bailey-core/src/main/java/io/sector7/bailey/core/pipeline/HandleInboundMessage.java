@@ -40,10 +40,11 @@ public final class HandleInboundMessage {
     private final Clock clock;
     private final @Nullable Buffer buffer;
     private final @Nullable Duration debounceWindow;
+    private final @Nullable MediaProcessing media;
 
     public HandleInboundMessage(Ingest ingest, Policies policies, Agent agent, Guardrails guardrails,
                                  Dispatcher dispatcher, Clock clock) {
-        this(ingest, policies, agent, guardrails, dispatcher, clock, null, null);
+        this(ingest, policies, agent, guardrails, dispatcher, clock, null, null, null);
     }
 
     /**
@@ -53,6 +54,18 @@ public final class HandleInboundMessage {
      */
     public HandleInboundMessage(Ingest ingest, Policies policies, Agent agent, Guardrails guardrails,
                                  Dispatcher dispatcher, Clock clock, @Nullable Buffer buffer, @Nullable Duration debounceWindow) {
+        this(ingest, policies, agent, guardrails, dispatcher, clock, buffer, debounceWindow, null);
+    }
+
+    /**
+     * @param media so necessario enquanto houver mensagem AUDIO/IMAGE de verdade
+     *              (canal WhatsApp); {@code null} enquanto so o canal `http` (so
+     *              TEXT) existir - mensagens TEXT passam direto, sem precisar
+     *              deste parametro.
+     */
+    public HandleInboundMessage(Ingest ingest, Policies policies, Agent agent, Guardrails guardrails,
+                                 Dispatcher dispatcher, Clock clock, @Nullable Buffer buffer, @Nullable Duration debounceWindow,
+                                 @Nullable MediaProcessing media) {
         this.ingest = Objects.requireNonNull(ingest, "ingest");
         this.policies = Objects.requireNonNull(policies, "policies");
         this.agent = Objects.requireNonNull(agent, "agent");
@@ -61,6 +74,7 @@ public final class HandleInboundMessage {
         this.clock = Objects.requireNonNull(clock, "clock");
         this.buffer = buffer;
         this.debounceWindow = debounceWindow;
+        this.media = media;
     }
 
     public Optional<OutboundReply> handle(InboundMessage message, String traceId, BotConfig config) {
@@ -88,19 +102,25 @@ public final class HandleInboundMessage {
         Conversation conversation = accepted.conversation();
         Contact contact = accepted.contact();
 
+        // Resolve audio/imagem em texto antes das Politicas (secao 6.3 vem antes da 6.4) -
+        // opt-out/transbordo por palavra-chave tem que funcionar em cima do texto
+        // transcrito/descrito, nao so em mensagens TEXT. So muda esta copia em memoria -
+        // Ingest ja persistiu a mensagem original (com a midia) um passo atras.
+        InboundMessage resolvedMessage = media == null ? message : media.resolveText(message);
+
         PolicyDecision policyDecision = policies.evaluate(
-                conversation, message, contact, config.businessHours(), config.handoffKeywords());
+                conversation, resolvedMessage, contact, config.businessHours(), config.handoffKeywords());
 
         return switch (policyDecision) {
             case PolicyDecision.BlockSilently blocked -> Optional.empty();
             case PolicyDecision.RespondWithNotice notice -> Optional.of(dispatchReply(
-                    message, conversation, List.of(new ReplyPart.Text(notice.notice())), null, List.of()));
+                    resolvedMessage, conversation, List.of(new ReplyPart.Text(notice.notice())), null, List.of()));
             case PolicyDecision.RequestHandoff requestHandoff -> Optional.of(dispatchReply(
-                    message, conversation, List.of(new ReplyPart.Text(TRANSBORDO_ACK)),
+                    resolvedMessage, conversation, List.of(new ReplyPart.Text(TRANSBORDO_ACK)),
                     new HandoffDecision(requestHandoff.reason(), requestHandoff.summary(), null), List.of()));
             case PolicyDecision.Continue ignored -> bufferingEnabled
                     ? deferToBuffer(conversation)
-                    : Optional.of(runAgent(message, conversation, config, 0));
+                    : Optional.of(runAgent(resolvedMessage, conversation, config, 0));
         };
     }
 
