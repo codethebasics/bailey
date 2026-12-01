@@ -171,7 +171,7 @@ pipeline primeiro (testável com fakes), adapter real depois.
       dela) — `feature/channel-whatsapp-24h-window`
 - [x] `SpeechToTextPort` via `openai-transcription` (ou equivalente) —
       `feature/adapter-stt-openai`
-- [ ] `VisionPort` via modelo multimodal — `feature/adapter-vision`
+- [x] `VisionPort` via modelo multimodal — `feature/adapter-vision`
 
 ## 8. M2 — App: endpoint de canal e configuração
 
@@ -1206,6 +1206,31 @@ código sem depender da sessão de chat que o gerou.
   é infraestrutura cross-cutting de M5, nenhum outro adapter usa ainda
   (nem `AnthropicLlmPort`); download/transcrição com falha simplesmente
   propaga a exceção do Spring, sem reclassificar.
+
+### `feature/adapter-vision` (M2)
+
+- **Motivo:** `MediaProcessing` já sabia chamar `VisionPort.describe`, mas
+  a porta não tinha implementação real — sem isso, imagem do WhatsApp
+  nunca vira descrição.
+- **Resolve:** `AnthropicVisionPort` (novo, `bailey-adapters`) usa o
+  mesmo `ChatModel` do Anthropic já injetado para `LlmPort`
+  (`AnthropicLlmPort`) — Claude é nativamente multimodal. Monta um
+  `UserMessage` com texto (instrução dada ou uma instrução padrão em
+  português) e um `Media` (confirmado lendo o bytecode de
+  `AnthropicChatModel`: ele converte `UserMessage.getMedia()` em
+  `Base64ImageSource`, ou seja, **exige os bytes**, não aceita URL
+  remota — por isso o download de `media.url()` continua necessário
+  quando `data()` está ausente, mesmo padrão e mesmo
+  `downloadAuthorization` do `OpenAiSpeechToTextPort`).
+- **Escolha de provedor (não especificada no checklist, ao contrário do
+  STT que pedia OpenAI explicitamente):** Anthropic em vez de OpenAI —
+  evita habilitar/configurar mais um provedor só para isto, já que o
+  `ChatModel` do Claude já existe, já está configurado via
+  `ANTHROPIC_API_KEY` e já foi validado contra a API real nesta sessão
+  (tag `m1-cerebro`).
+- **Escopo adiado (deliberado):** mesmo padrão dos itens anteriores -
+  nenhum bean `VisionPort` é composto em `bailey-app` ainda; fica para
+  `feature/channel-webhook-endpoint`.
 
 ---
 
