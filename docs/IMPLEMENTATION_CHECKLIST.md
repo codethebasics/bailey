@@ -144,6 +144,62 @@ resumos diferentes.
 
 ---
 
+## 6. M2 — Core: pipeline de buffer/debounce e mídia
+
+Portas (`JobScheduler`, `SpeechToTextPort`, `VisionPort`) e pastas de
+adapter já existem desde o scaffold inicial (`feature/config`), vazias.
+M2 é escrever o conteúdo. Ordem de dentro para fora, como no M1: passo de
+pipeline primeiro (testável com fakes), adapter real depois.
+
+- [ ] `Buffer` (novo passo do pipeline, entre Ingest e Políticas):
+      agenda/reagenda um job de debounce por conversa via `JobScheduler`
+      (ARCHITECTURE.md seção 6.2 — padrão de 4 a 8 s); **desativado** em
+      `reply_mode: sync` (seção 9) — o modo cérebro continua processando
+      direto, sem lote — `feature/pipeline-buffer`
+- [ ] Processamento de mídia (novo passo do pipeline, antes do Agente):
+      áudio vira texto via `SpeechToTextPort`; imagem vira descrição via
+      `VisionPort` ou segue direto pro LLM multimodal — `feature/pipeline-media`
+
+## 7. M2 — Adapters: WhatsApp Cloud API e infraestrutura de job
+
+- [ ] `JobScheduler` real sobre `db-scheduler` + migração Flyway para a
+      tabela que a biblioteca espera — `feature/adapter-job-scheduler`
+- [ ] `WhatsAppCloudChannelAdapter`: `parseWebhook` (payload da Meta →
+      `InboundMessage`), `verifyWebhook` (assinatura HMAC), `send` de
+      mensagem de texto livre — `feature/adapter-channel-whatsappcloud`
+- [ ] `send()` respeitando a janela de 24 h (mensagem livre dentro da
+      janela desde a última mensagem do contato; só `template` fora
+      dela) — `feature/channel-whatsapp-24h-window`
+- [ ] `SpeechToTextPort` via `openai-transcription` (ou equivalente) —
+      `feature/adapter-stt-openai`
+- [ ] `VisionPort` via modelo multimodal — `feature/adapter-vision`
+
+## 8. M2 — App: endpoint de canal e configuração
+
+- [ ] Endpoint `POST /channels/{kind}/{accountId}/webhook` (entrada real
+      de canal, distinto de `/v1/messages`) + wiring na composição —
+      `feature/channel-webhook-endpoint`
+- [ ] Configuração de credenciais do WhatsApp Cloud API (token, phone
+      number id, verify token) via `application.yml`/env —
+      `feature/channel-config-whatsappcloud`
+
+## 9. M2 — Adapters: canal Evolution
+
+- [ ] `EvolutionChannelAdapter`, mesmo contrato `ChannelPort` do
+      WhatsApp Cloud API (prova que a abstração de canal aguenta um
+      segundo provedor sem mudar o core) — `feature/adapter-channel-evolution`
+
+## 10. Entrega do marco M2 (WhatsApp)
+
+- [ ] Teste de ponta a ponta de um fluxo de FAQ completo via webhook do
+      WhatsApp (Testcontainers, `LlmPort` fake ou `-Plive` manual) —
+      `feature/e2e-m2-whatsapp`
+- [ ] Revisar `AGENTS.md`/`ARCHITECTURE.md`: marcar M2 como entregue,
+      abrir decisões em aberto relevantes como ADR
+- [ ] Criar a tag `m2-whatsapp` (ver "Tags de entrega" abaixo)
+
+---
+
 ## Tags de entrega (marcos M1–M5)
 
 Uma tag só é criada quando um **marco inteiro do roadmap** (`AGENTS.md` —
