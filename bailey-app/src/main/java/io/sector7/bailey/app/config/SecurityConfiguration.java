@@ -45,6 +45,11 @@ public class SecurityConfiguration {
                         // sondas de orquestrador (Docker, Kubernetes) batem aqui sem credencial;
                         // so health/info sao expostos (management.endpoints.web.exposure.include).
                         .requestMatchers("/actuator/**").permitAll()
+                        // forward interno do ErrorPageFilter para qualquer exceção não mapeada por
+                        // ApiExceptionHandler. Sem isso, essa segunda passada pela cadeia (stateless,
+                        // sem contexto pra reaproveitar) cai anônima e todo erro real (500, 404 de
+                        // framework etc.) vira um 401 generico, mascarando a causa de verdade.
+                        .requestMatchers("/error").permitAll()
                         .requestMatchers(org.springframework.http.HttpMethod.POST, "/v1/messages").hasAuthority("messages:write")
                         .anyRequest().authenticated())
                 .exceptionHandling(exceptions -> exceptions
