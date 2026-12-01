@@ -161,7 +161,7 @@ pipeline primeiro (testável com fakes), adapter real depois.
 
 ## 7. M2 — Adapters: WhatsApp Cloud API e infraestrutura de job
 
-- [ ] `JobScheduler` real sobre `db-scheduler` + migração Flyway para a
+- [x] `JobScheduler` real sobre `db-scheduler` + migração Flyway para a
       tabela que a biblioteca espera — `feature/adapter-job-scheduler`
 - [ ] `WhatsAppCloudChannelAdapter`: `parseWebhook` (payload da Meta →
       `InboundMessage`), `verifyWebhook` (assinatura HMAC), `send` de
@@ -1060,6 +1060,35 @@ código sem depender da sessão de chat que o gerou.
   mesmo padrão do `Buffer`) — mensagens `TEXT` passam direto sem ele;
   `PipelineConfiguration` (bailey-app) não precisa mudar, porque ainda
   não há adapter de `SpeechToTextPort`/`VisionPort` (próximos itens).
+
+### `feature/adapter-job-scheduler` (M2)
+
+- **Motivo:** `Buffer` (item anterior) já sabe *chamar* `JobScheduler`,
+  mas a porta não tinha nenhuma implementação real — sem isso, o
+  debounce nunca persiste em lugar nenhum.
+- **Resolve:** `V5__scheduled_tasks_schema.sql` cria a tabela
+  `scheduled_tasks` com o DDL **oficial do projeto db-scheduler**
+  (copiado verbatim de `postgresql_tables.sql` no repositório upstream,
+  versão 17.0.0 — nomes/tipos de coluna não podem ser inventados, a
+  biblioteca monta SQL assumindo esse schema exato).
+  `DbSchedulerJobScheduler` (novo, `bailey-adapters`) usa
+  `SchedulerClient` (não o `Scheduler` completo — não precisa de
+  threads de polling nem de handlers registrados só para *enfileirar*
+  trabalho) para implementar `scheduleOrReschedule`/`schedule`.
+  **Descoberta real, só visível rodando contra Postgres de verdade:**
+  `SchedulerClient.reschedule` não devolve `false` quando o job não
+  existe (como a assinatura `boolean` sugeria) — ele lança
+  `TaskInstanceNotFoundException`. O teste
+  (`DbSchedulerJobSchedulerTest`, Testcontainers) pegou isso na
+  primeira tentativa; o adapter trata a exceção para cair em
+  `schedule()`, em vez de confiar no booleano de retorno.
+- **Escopo adiado (deliberado):** nenhum `com.github.kagkarlsson.scheduler.Scheduler`
+  real (com polling e handlers) é composto em `bailey-app` ainda — não
+  há nenhum trabalho real para executar até o canal WhatsApp e o
+  endpoint de webhook existirem (próximos itens). Compor o `Scheduler`
+  de verdade, com o handler que lê o lote e chama
+  `HandleInboundMessage.processBufferedTurn`, fica para quando essas
+  peças existirem.
 
 ---
 
