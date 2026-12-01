@@ -175,12 +175,20 @@ pipeline primeiro (testável com fakes), adapter real depois.
 
 ## 8. M2 — App: endpoint de canal e configuração
 
-- [ ] Endpoint `POST /channels/{kind}/{accountId}/webhook` (entrada real
+- [x] Endpoint `POST /channels/{kind}/{accountId}/webhook` (entrada real
       de canal, distinto de `/v1/messages`) + wiring na composição —
       `feature/channel-webhook-endpoint`
 - [ ] Configuração de credenciais do WhatsApp Cloud API (token, phone
       number id, verify token) via `application.yml`/env —
       `feature/channel-config-whatsappcloud`
+- [ ] Debounce de verdade: `Scheduler` real do db-scheduler (polling +
+      handler registrado) + metodo de leitura das mensagens pendentes da
+      conversa no `ConversationStore` (so existe `appendMessage`, escrita)
+      + handler que monta o turno combinado e chama
+      `HandleInboundMessage.processBufferedTurn` — **antes da tag
+      `m2-whatsapp`** (ver Histórico de `feature/channel-webhook-endpoint`
+      — decisão deliberada de adiar, `bufferingEnabled=false` por ora) —
+      `feature/pipeline-buffer-scheduler-real`
 
 ## 9. M2 — Adapters: canal Evolution
 
@@ -1231,6 +1239,59 @@ código sem depender da sessão de chat que o gerou.
 - **Escopo adiado (deliberado):** mesmo padrão dos itens anteriores -
   nenhum bean `VisionPort` é composto em `bailey-app` ainda; fica para
   `feature/channel-webhook-endpoint`.
+
+### `feature/channel-webhook-endpoint` (M2)
+
+- **Motivo:** o único jeito de uma mensagem real de WhatsApp entrar no
+  sistema era `/v1/messages` (modo cérebro, síncrono) — faltava a
+  entrada de canal (push) de verdade, e os adapters de mídia/visão dos
+  dois itens anteriores ainda não estavam compostos em `bailey-app`.
+- **Resolve:** `ChannelWebhookController` — `POST
+  /channels/{kind}/{accountId}/webhook`, genérico por `kind` (resolve o
+  `ChannelPort` certo a partir de `List<ChannelPort>` injetado, chaveado
+  por `.kind()` — qualquer novo canal registrado como bean já funciona
+  sem mudar o controller). Fluxo: `verifyWebhook` (401 se falhar) →
+  `parseWebhook` → `HandleInboundMessage.handle(..., bufferingEnabled=false)`
+  para cada mensagem → se houver resposta, despacha via
+  `ChannelPort.send()`. `SendContext.lastInboundMessageAt` usa o
+  `timestamp()` da própria mensagem recebida — por definição é a última
+  mensagem do contato, não precisa de consulta extra. `accountId` no
+  path ainda não roteia nada (só existe uma conta por `kind` em M2) -
+  reservado para `feature/channel-config-whatsappcloud`.
+  **Wiring na composição** (`AiConfiguration`/`PipelineConfiguration`):
+  `RestClient`, `SpeechToTextPort` (`OpenAiSpeechToTextPort` sobre
+  `TranscriptionModel`), `VisionPort` (`AnthropicVisionPort`),
+  `MediaProcessing`, e `HandleInboundMessage` passou a usar o construtor
+  com `media` real. `application.yml` de produção parou de excluir
+  `OpenAiAudioTranscriptionAutoConfiguration` (agora usado de verdade);
+  o de teste continua excluindo (mesmo padrão de isolamento dos outros
+  provedores de IA) com um `TranscriptionModel` fake em
+  `TestAiStubsConfiguration`. `SecurityConfiguration` libera
+  `/channels/**` (autenticação é a assinatura do provedor, não API key).
+- **Decisão de escopo (consultado com o usuário):** `bufferingEnabled=false`
+  — cada mensagem é processada e despachada na hora, sem agrupar lote.
+  `Buffer` (que já sabe *chamar* `JobScheduler.scheduleOrReschedule`) e
+  `DbSchedulerJobScheduler` continuam **sem compor** nenhum
+  `com.github.kagkarlsson.scheduler.Scheduler` de verdade (com polling +
+  handler registrado) — implementar isso de verdade exigiria também um
+  método de **leitura** de mensagens pendentes no `ConversationStore`
+  (hoje só existe `appendMessage`, escrita) para montar o turno
+  combinado antes de chamar `HandleInboundMessage.processBufferedTurn`.
+  Escopo grande o suficiente para não entrar de carona neste item - novo
+  item dedicado (`feature/pipeline-buffer-scheduler-real`, seção 8),
+  explicitamente **antes** da tag `m2-whatsapp` (sem isso, mensagens que
+  caem em `PolicyDecision.Continue` com `bufferingEnabled=true` ficariam
+  sem resposta).
+- **Descoberta real, só visível rodando contra um Postgres de verdade:**
+  o `ChannelWebhookControllerTest` falhou com violação de FK
+  (`conversations_bot_id_fkey`) até inserir a linha do bot na tabela
+  `bots` no `@BeforeEach` — mesmo padrão já usado em
+  `EndToEndSyncMessageTest`, só não copiado na primeira tentativa deste
+  teste novo.
+- **Teste:** `ChannelWebhookControllerTest` usa `RecordingChannelPort`
+  (`ChannelPort` falso, só para teste) para provar o ciclo completo sem
+  depender de credenciais do WhatsApp — ainda não existem
+  (`feature/channel-config-whatsappcloud`, próximo item).
 
 ---
 

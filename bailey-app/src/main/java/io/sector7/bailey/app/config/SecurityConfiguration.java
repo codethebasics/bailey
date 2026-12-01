@@ -50,6 +50,10 @@ public class SecurityConfiguration {
                         // sem contexto pra reaproveitar) cai anônima e todo erro real (500, 404 de
                         // framework etc.) vira um 401 generico, mascarando a causa de verdade.
                         .requestMatchers("/error").permitAll()
+                        // webhook de canal (WhatsApp etc.) e autenticado pela assinatura do
+                        // provedor (ChannelPort#verifyWebhook), nao por API key - ver
+                        // ChannelWebhookController.
+                        .requestMatchers(org.springframework.http.HttpMethod.POST, "/channels/**").permitAll()
                         .requestMatchers(org.springframework.http.HttpMethod.POST, "/v1/messages").hasAuthority("messages:write")
                         .anyRequest().authenticated())
                 .exceptionHandling(exceptions -> exceptions
