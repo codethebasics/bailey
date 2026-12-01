@@ -234,7 +234,7 @@ class HandleInboundMessageTest {
     @Test
     void anAudioMessageIsTranscribedBeforePoliciesAndTheAgentSeeTheText() {
         speechToText.willReturn(new Transcription("quero falar com atendente", "pt"));
-        MediaRef audioRef = new MediaRef(URI.create("https://cdn.example.com/a.ogg"), null, "audio/ogg", 4);
+        MediaRef audioRef = new MediaRef(URI.create("https://cdn.example.com/a.ogg"), null, "audio/ogg", 4, null);
         InboundMessage audio = new InboundMessage("msg-audio-1", botId, source, contactRef, null,
                 MessageType.AUDIO, null, audioRef, Instant.parse("2026-11-30T12:00:00Z"), java.util.Map.of());
 
@@ -252,7 +252,7 @@ class HandleInboundMessageTest {
         vision.willReturn("Foto de um comprovante de pagamento, sem pergunta clara.");
         knowledge.withChunks(List.of(new KnowledgeChunk("doc-1", "info", 0.9, java.util.Map.of())));
         llm.willReturn(new LlmResponse(List.of(new ReplyPart.Text("Recebido!")), List.of(), 0.9, null));
-        MediaRef imageRef = new MediaRef(URI.create("https://cdn.example.com/a.png"), null, "image/png", null);
+        MediaRef imageRef = new MediaRef(URI.create("https://cdn.example.com/a.png"), null, "image/png", null, null);
         InboundMessage image = new InboundMessage("msg-image-1", botId, source, contactRef, null,
                 MessageType.IMAGE, null, imageRef, Instant.parse("2026-11-30T12:00:00Z"), java.util.Map.of());
 

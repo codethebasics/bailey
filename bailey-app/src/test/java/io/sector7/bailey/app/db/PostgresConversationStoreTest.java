@@ -171,7 +171,7 @@ class PostgresConversationStoreTest {
                 List.of(new ReplyPart.Section("Cabelo", List.of(new ReplyPart.SectionItem("1", "Corte", "30 min")))));
         ReplyPart.Template template = new ReplyPart.Template("confirmacao", "pt_BR", List.of("Ana", "10h"));
         ReplyPart.Media media = new ReplyPart.Media(
-                new MediaRef(URI.create("https://cdn.example.com/a.png"), null, "image/png", null), "legenda");
+                new MediaRef(URI.create("https://cdn.example.com/a.png"), null, "image/png", null, null), "legenda");
 
         OutboundReply reply = new OutboundReply(
                 io.sector7.bailey.core.domain.ConversationId.newId(),

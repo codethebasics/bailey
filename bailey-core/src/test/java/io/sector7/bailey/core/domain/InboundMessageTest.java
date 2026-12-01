@@ -45,7 +45,7 @@ class InboundMessageTest {
 
     @Test
     void acceptsAudioMessageWithMedia() {
-        MediaRef media = new MediaRef(URI.create("https://cdn.example.com/a.ogg"), null, "audio/ogg", 12);
+        MediaRef media = new MediaRef(URI.create("https://cdn.example.com/a.ogg"), null, "audio/ogg", 12, null);
 
         InboundMessage message = new InboundMessage(
                 "msg-2", botId, source, contact, null,

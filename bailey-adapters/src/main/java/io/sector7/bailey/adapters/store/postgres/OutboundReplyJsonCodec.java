@@ -139,7 +139,8 @@ final class OutboundReplyJsonCodec {
                         mediaUrl == null ? null : URI.create(mediaUrl),
                         mediaData == null ? null : Base64.getDecoder().decode(mediaData),
                         (String) m.get("mimeType"),
-                        (Integer) m.get("durationSec")
+                        (Integer) m.get("durationSec"),
+                        null
                 ), (String) m.get("caption"));
             }
             default -> throw new IllegalArgumentException("ReplyPart desconhecido: " + kind);

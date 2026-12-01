@@ -81,7 +81,7 @@ class GuardrailsTest {
     @Test
     void templateAndMediaPartsAreMeasuredByTheirOwnTextFields() {
         ReplyPart.Template template = new ReplyPart.Template("confirmacao", "pt_BR", List.of("Ana", "10h"));
-        ReplyPart.Media media = new ReplyPart.Media(new MediaRef(URI.create("https://cdn.example.com/a.png"), null, "image/png", null), null);
+        ReplyPart.Media media = new ReplyPart.Media(new MediaRef(URI.create("https://cdn.example.com/a.png"), null, "image/png", null, null), null);
 
         GuardrailResult result = guardrails.evaluate(responded(List.of(template, media), 0.9), true, limits);
 

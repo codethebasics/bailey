@@ -29,7 +29,7 @@ class MediaProcessingTest {
     private final BotId botId = new BotId("clinica-sorriso");
     private final SourceRef source = new SourceRef("whatsappcloud", null, null);
     private final ContactRef contactRef = new ContactRef("5561999990000", null, "Ana");
-    private final MediaRef mediaRef = new MediaRef(URI.create("https://cdn.example.com/a.ogg"), null, "audio/ogg", 5);
+    private final MediaRef mediaRef = new MediaRef(URI.create("https://cdn.example.com/a.ogg"), null, "audio/ogg", 5, null);
 
     private InboundMessage message(MessageType type, String text, MediaRef mediaRef) {
         return new InboundMessage("msg-1", botId, source, contactRef, null, type, text, mediaRef,
@@ -52,7 +52,7 @@ class MediaProcessingTest {
     @Test
     void describesAnImageIntoTheMessageText() {
         vision.willReturn("Foto de um comprovante de pagamento.");
-        MediaRef imageRef = new MediaRef(URI.create("https://cdn.example.com/a.png"), null, "image/png", null);
+        MediaRef imageRef = new MediaRef(URI.create("https://cdn.example.com/a.png"), null, "image/png", null, null);
         InboundMessage image = message(MessageType.IMAGE, null, imageRef);
 
         InboundMessage resolved = media.resolveText(image);
