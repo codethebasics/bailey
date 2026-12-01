@@ -31,6 +31,7 @@ services:
       # chamar o provedor.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      BAILEY_BOT_KNOWLEDGE_STRICT: ${BAILEY_BOT_KNOWLEDGE_STRICT:-true}
     depends_on:
       postgres:
         condition: service_healthy
