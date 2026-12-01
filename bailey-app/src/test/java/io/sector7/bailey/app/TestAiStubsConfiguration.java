@@ -1,5 +1,8 @@
 package io.sector7.bailey.app;
 
+import org.springframework.ai.audio.transcription.AudioTranscription;
+import org.springframework.ai.audio.transcription.AudioTranscriptionResponse;
+import org.springframework.ai.audio.transcription.TranscriptionModel;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.model.ChatModel;
@@ -15,11 +18,14 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * ChatModel/VectorStore falsos para testes que sobem o contexto completo,
- * sem chamar nenhum provedor de IA real (AGENTS.md) e sem precisar de um
- * Postgres com a extensao pgvector (o datasource de teste e H2). Mantem
- * AnthropicChatAutoConfiguration/PgVectorStoreAutoConfiguration excluidas
- * (application.yml de teste) - esses beans substituem o que elas dariam.
+ * ChatModel/VectorStore/TranscriptionModel falsos para testes que sobem o
+ * contexto completo, sem chamar nenhum provedor de IA real (AGENTS.md) e
+ * sem precisar de um Postgres com a extensao pgvector (o datasource de
+ * teste e H2). Mantem AnthropicChatAutoConfiguration/
+ * PgVectorStoreAutoConfiguration/OpenAiAudioTranscriptionAutoConfiguration
+ * excluidas (application.yml de teste) - esses beans substituem o que elas
+ * dariam. VisionPort usa o mesmo ChatModel fake (reaproveitado, nao precisa
+ * de outro stub).
  */
 @TestConfiguration
 public class TestAiStubsConfiguration {
@@ -33,6 +39,11 @@ public class TestAiStubsConfiguration {
     @Bean
     public VectorStore vectorStore() {
         return new InMemoryVectorStore();
+    }
+
+    @Bean
+    public TranscriptionModel transcriptionModel() {
+        return prompt -> new AudioTranscriptionResponse(new AudioTranscription("transcricao de teste"));
     }
 
     private static final class InMemoryVectorStore implements VectorStore {

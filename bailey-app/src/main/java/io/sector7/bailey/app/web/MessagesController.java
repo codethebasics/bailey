@@ -10,7 +10,6 @@ import io.sector7.bailey.core.pipeline.BotConfig;
 import io.sector7.bailey.core.pipeline.HandleInboundMessage;
 import io.sector7.bailey.core.port.ChannelPort;
 import io.sector7.bailey.core.port.RawRequest;
-import io.sector7.bailey.app.observability.ObservabilityFilter;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -18,16 +17,11 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.util.Collections;
-import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.UUID;
 
 /**
  * POST /v1/messages (ARCHITECTURE.md secao 9). Escopo M1: so reply_mode
@@ -51,7 +45,7 @@ public class MessagesController {
 
     @PostMapping
     public ResponseEntity<Map<String, Object>> receive(HttpServletRequest request) {
-        RawRequest rawRequest = new RawRequest(headersOf(request), bodyOf(request));
+        RawRequest rawRequest = ServletRawRequests.rawRequestOf(request);
 
         InboundMessage message = httpChannelPort.parseWebhook(rawRequest).get(0);
         String replyMode = String.valueOf(message.metadata().getOrDefault("reply_mode", "sync"));
@@ -61,17 +55,10 @@ public class MessagesController {
                     .body(Map.of("detail", "reply_mode '" + replyMode + "' ainda nao implementado (so 'sync' no marco M1)"));
         }
 
-        String traceId = traceIdOf(request);
+        String traceId = ServletRawRequests.traceIdOf(request);
         Optional<OutboundReply> reply = handleInboundMessage.handle(message, traceId, botConfig);
 
         return ResponseEntity.ok(toResponseBody(reply));
-    }
-
-    private static String traceIdOf(HttpServletRequest request) {
-        // ObservabilityFilter preenche este atributo (e o MDC) em todo request real; o fallback so
-        // existe para testes de slice (@WebMvcTest) que nao registram o filtro.
-        Object attribute = request.getAttribute(ObservabilityFilter.TRACE_ID_ATTRIBUTE);
-        return attribute != null ? attribute.toString() : UUID.randomUUID().toString();
     }
 
     private static Map<String, Object> toResponseBody(Optional<OutboundReply> reply) {
@@ -138,26 +125,5 @@ public class MessagesController {
 
     private static Map<String, Object> toJson(DomainEvent event) {
         return Map.of("type", event.type());
-    }
-
-    private static byte[] bodyOf(HttpServletRequest request) {
-        try {
-            return request.getInputStream().readAllBytes();
-        } catch (IOException e) {
-            throw new UncheckedIOException("Falha ao ler o corpo da requisicao", e);
-        }
-    }
-
-    private static Map<String, String> headersOf(HttpServletRequest request) {
-        Map<String, String> headers = new LinkedHashMap<>();
-        Enumeration<String> names = request.getHeaderNames();
-        if (names == null) {
-            return Collections.emptyMap();
-        }
-        while (names.hasMoreElements()) {
-            String name = names.nextElement();
-            headers.put(name, request.getHeader(name));
-        }
-        return headers;
     }
 }

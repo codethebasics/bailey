@@ -21,12 +21,13 @@ spring:
     locations: classpath:db/migration
   autoconfigure:
     exclude:
-      # So usamos OpenAI para embeddings (pgvector - Anthropic nao tem API
-      # de embeddings propria); chat/audio/imagem/moderacao dele nao sao
-      # usados e nao devem exigir OPENAI_API_KEY nem instanciar nada.
+      # OpenAI: embeddings (pgvector) e transcricao de audio (STT,
+      # feature/adapter-stt-openai - usa a mesma OPENAI_API_KEY) sao
+      # usados de verdade. Chat/imagem/moderacao dele continuam fora -
+      # visao usa o ChatModel do Anthropic (feature/adapter-vision), nao
+      # precisa de um segundo provedor so para isso.
       - org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration
       - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration
-      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration
       - org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration
       - org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration
       # JobScheduler (db-scheduler) ainda nao tem adapter em M1 (ver
