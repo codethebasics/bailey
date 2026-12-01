@@ -138,7 +138,7 @@ resumos diferentes.
 - [x] Teste de ponta a ponta do modo cérebro síncrono com Testcontainers
       (Postgres + pgvector reais, `LlmPort` fake ou `-Plive` manual) —
       `feature/e2e-m1-sync`
-- [ ] Revisar `AGENTS.md`/`ARCHITECTURE.md`: marcar M1 como entregue, abrir
+- [x] Revisar `AGENTS.md`/`ARCHITECTURE.md`: marcar M1 como entregue, abrir
       decisões em aberto (seção 24) relevantes como ADR em `docs/adr/`
 - [ ] Criar a tag `m1-cerebro` (ver "Tags de entrega" abaixo)
 
@@ -874,6 +874,22 @@ código sem depender da sessão de chat que o gerou.
   existe para provar); (2) reenviar o mesmo `message.id` retorna a
   resposta idempotente em vez de processar de novo (confirmado também
   que `messages` não ganha uma segunda linha).
+
+### Revisão de documentação: M1 entregue
+
+- **Motivo:** `AGENTS.md` e `ARCHITECTURE.md` ainda diziam "M1 em
+  construção" depois do marco inteiro já estar implementado e testado
+  de ponta a ponta — documentação desatualizada é pior que nenhuma,
+  porque mente com confiança.
+- **Resolve:** `AGENTS.md` (cabeçalho do roadmap) e `ARCHITECTURE.md`
+  (seção 21, tabela de roadmap) marcam M1 como entregue, com referência
+  à tag `m1-cerebro`. Da seção 24 (decisões em aberto), só o item 2
+  ("busca híbrida já no M1 ou só depois") foi de fato decidido pela
+  implementação — virou [ADR 0001](adr/0001-busca-vetorial-pura-no-m1.md)
+  (M1 entrega busca vetorial pura; híbrida fica para quando um caso real
+  mostrar recall ruim em termos exatos). Os outros 5 itens da seção 24
+  continuam em aberto de propósito — nada no M1 os decidiu de fato,
+  então virar ADR agora seria inventar uma decisão que não foi tomada.
 
 ### Migração do documento para dentro do repositório
 
