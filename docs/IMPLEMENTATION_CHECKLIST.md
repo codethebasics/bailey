@@ -178,7 +178,7 @@ pipeline primeiro (testável com fakes), adapter real depois.
 - [x] Endpoint `POST /channels/{kind}/{accountId}/webhook` (entrada real
       de canal, distinto de `/v1/messages`) + wiring na composição —
       `feature/channel-webhook-endpoint`
-- [ ] Configuração de credenciais do WhatsApp Cloud API (token, phone
+- [x] Configuração de credenciais do WhatsApp Cloud API (token, phone
       number id, verify token) via `application.yml`/env —
       `feature/channel-config-whatsappcloud`
 - [ ] Debounce de verdade: `Scheduler` real do db-scheduler (polling +
@@ -1292,6 +1292,48 @@ código sem depender da sessão de chat que o gerou.
   (`ChannelPort` falso, só para teste) para provar o ciclo completo sem
   depender de credenciais do WhatsApp — ainda não existem
   (`feature/channel-config-whatsappcloud`, próximo item).
+
+### `feature/channel-config-whatsappcloud` (M2)
+
+- **Motivo:** `WhatsAppCloudChannelAdapter` (desde `feature/adapter-channel-whatsappcloud`)
+  só era instanciado em teste — faltava configurar as credenciais reais
+  e compor o bean de verdade em `bailey-app`.
+- **Resolve:** `WhatsAppCloudProperties` (`@ConfigurationProperties`,
+  prefixo `bailey.channels.whatsapp-cloud`) lê `access-token`,
+  `phone-number-id`, `app-secret`, `verify-token` (todas sem default -
+  AGENTS.md regra 11) e `api-version` (default `v21.0`).
+  `WhatsAppCloudChannelConfiguration` compõe o bean `ChannelPort` real
+  **condicional** a `enabled=true` (`@ConditionalOnProperty`).
+  `WhatsAppCloudWebhookVerificationController` — novo `GET
+  /channels/whatsapp-cloud/{accountId}/webhook`, o handshake da Meta
+  (`hub.mode=subscribe` + `hub.verify_token` + `hub.challenge`) que
+  tinha ficado explicitamente adiado no item anterior — também
+  condicional a `enabled=true`. Específico da Meta, por isso é um
+  controller separado do `ChannelWebhookController` genérico (que só
+  trata `POST`), não faz parte do contrato `ChannelPort`.
+- **Decisão de design (não pedida explicitamente pelo checklist, mas
+  necessária): por que `enabled` e não só checar se as credenciais
+  estão em branco?** `WhatsAppCloudChannelAdapter` valida no construtor
+  que `accessToken`/`phoneNumberId`/`appSecret`/`apiVersion` não sejam
+  vazios (lança `IllegalArgumentException`) — se o bean fosse
+  incondicional, qualquer ambiente sem essas variáveis (dev local,
+  CI) **falharia o startup inteiro** da aplicação, quebrando o padrão
+  já estabelecido para `ANTHROPIC_API_KEY`/`OPENAI_API_KEY` no
+  `docker-compose.yml` ("sem eles o app ainda sobe, só falha ao usar").
+  Por isso: uma flag booleana explícita (`enabled`, default `false`,
+  `@ConditionalOnProperty`) em vez de inferir a partir do conteúdo das
+  credenciais — explícito, sem ambiguidade sobre o que conta como
+  "configurado".
+- **Teste:** `WhatsAppCloudChannelConfigurationTest` usa
+  `ApplicationContextRunner` (mesmo padrão de `RateLimitPropertiesTest`)
+  para provar o binding das properties e, principalmente, que **nenhum**
+  bean `ChannelPort` existe quando `enabled=false` (ou ausente) e que o
+  bean real (`WhatsAppCloudChannelAdapter`, `kind()="whatsapp-cloud"`)
+  aparece quando `enabled=true`. `WhatsAppCloudWebhookVerificationControllerTest`
+  testa o handshake isoladamente (sem subir o Spring context).
+  `application.yml`/`docker-compose.yml` de teste continuam com
+  `enabled` ausente (= `false` por default) — nenhum teste de contexto
+  completo precisa de credenciais fake do WhatsApp.
 
 ---
 

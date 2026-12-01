@@ -45,6 +45,16 @@ class ProductionApplicationYmlTest {
         assertThat(valueOf(props, "spring.datasource.password")).isEqualTo("${DB_PASSWORD}");
         assertThat(valueOf(props, "spring.ai.anthropic.api-key")).isEqualTo("${ANTHROPIC_API_KEY}");
         assertThat(valueOf(props, "spring.ai.openai.api-key")).isEqualTo("${OPENAI_API_KEY}");
+        assertThat(valueOf(props, "bailey.channels.whatsapp-cloud.access-token")).isEqualTo("${WHATSAPP_ACCESS_TOKEN:}");
+        assertThat(valueOf(props, "bailey.channels.whatsapp-cloud.app-secret")).isEqualTo("${WHATSAPP_APP_SECRET:}");
+        assertThat(valueOf(props, "bailey.channels.whatsapp-cloud.verify-token")).isEqualTo("${WHATSAPP_VERIFY_TOKEN:}");
+    }
+
+    @Test
+    void whatsAppCloudChannelIsDisabledByDefault() throws IOException {
+        Map<String, Object> props = loadProperties();
+
+        assertThat(valueOf(props, "bailey.channels.whatsapp-cloud.enabled")).isEqualTo("${WHATSAPP_ENABLED:false}");
     }
 
     @Test

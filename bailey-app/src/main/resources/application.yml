@@ -95,3 +95,16 @@ bailey:
   rate-limit:
     capacity: 60
     refill-period: PT1M
+  # Canal WhatsApp Cloud API (ARCHITECTURE.md secao 7, M2) - desabilitado
+  # por padrao (enabled: false): sem conta configurada, a aplicacao sobe
+  # normalmente, so o canal "whatsapp-cloud" nao existe (ver
+  # WhatsAppCloudChannelConfiguration). access-token/phone-number-id/
+  # app-secret/verify-token sem default de proposito (AGENTS.md regra 11).
+  channels:
+    whatsapp-cloud:
+      enabled: ${WHATSAPP_ENABLED:false}
+      access-token: ${WHATSAPP_ACCESS_TOKEN:}
+      phone-number-id: ${WHATSAPP_PHONE_NUMBER_ID:}
+      app-secret: ${WHATSAPP_APP_SECRET:}
+      verify-token: ${WHATSAPP_VERIFY_TOKEN:}
+      api-version: ${WHATSAPP_API_VERSION:v21.0}

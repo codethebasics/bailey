@@ -51,9 +51,11 @@ public class SecurityConfiguration {
                         // framework etc.) vira um 401 generico, mascarando a causa de verdade.
                         .requestMatchers("/error").permitAll()
                         // webhook de canal (WhatsApp etc.) e autenticado pela assinatura do
-                        // provedor (ChannelPort#verifyWebhook), nao por API key - ver
-                        // ChannelWebhookController.
+                        // provedor (ChannelPort#verifyWebhook) ou pelo hub.verify_token do
+                        // handshake GET (WhatsAppCloudWebhookVerificationController), nao por
+                        // API key - ver ChannelWebhookController.
                         .requestMatchers(org.springframework.http.HttpMethod.POST, "/channels/**").permitAll()
+                        .requestMatchers(org.springframework.http.HttpMethod.GET, "/channels/**").permitAll()
                         .requestMatchers(org.springframework.http.HttpMethod.POST, "/v1/messages").hasAuthority("messages:write")
                         .anyRequest().authenticated())
                 .exceptionHandling(exceptions -> exceptions
