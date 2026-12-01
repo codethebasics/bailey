@@ -934,6 +934,24 @@ código sem depender da sessão de chat que o gerou.
   não está estável nesta versão; o teste usa um `RestTemplate` comum
   contra `@LocalServerPort` em vez disso.
 
+### `fix/anthropic-output-schema-additional-properties` (pós-tag `m1-cerebro`)
+
+- **Motivo:** testando manualmente contra o Claude de verdade (depois de
+  resolver o bug acima e carregar créditos na conta Anthropic), a
+  chamada chegou até o provedor e voltou `400`:
+  `"output_config.format.schema: For 'object' type, 'additionalProperties'
+  must be explicitly set to false"`. O `OUTPUT_SCHEMA` fixo de
+  `AnthropicLlmPort` tinha três nodes `object` (raiz, item de `messages`,
+  `handoff`) sem essa propriedade. Nenhum teste pegava isso porque todos
+  usam um `ChatModel` fake (`StubChatModel`) que nunca valida o schema
+  enviado — só a API real da Anthropic valida.
+- **Resolve:** adiciona `"additionalProperties": false` aos três nodes
+  `object` do `OUTPUT_SCHEMA`. `AnthropicLlmPortTest` ganha um teste que
+  percorre o schema de verdade (lido de `AnthropicChatOptions` no
+  `lastPrompt()` do `StubChatModel`) recursivamente e falha se qualquer
+  node `object` não declarar isso — pega essa classe inteira de erro sem
+  precisar de uma chamada real (que só roda manualmente, `-Plive`).
+
 ---
 
 ## Como retomar

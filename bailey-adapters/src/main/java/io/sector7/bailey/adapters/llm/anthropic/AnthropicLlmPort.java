@@ -35,6 +35,9 @@ import java.util.Objects;
  */
 public final class AnthropicLlmPort implements LlmPort {
 
+    // "additionalProperties": false e obrigatorio em todo node "object" - a API da
+    // Anthropic rejeita a chamada sem isso (so aparece chamando de verdade, nenhum
+    // fake de ChatModel valida o schema enviado - ver AnthropicLlmPortTest).
     private static final String OUTPUT_SCHEMA = """
             {
               "type": "object",
@@ -44,7 +47,8 @@ public final class AnthropicLlmPort implements LlmPort {
                   "items": {
                     "type": "object",
                     "properties": { "text": { "type": "string" } },
-                    "required": ["text"]
+                    "required": ["text"],
+                    "additionalProperties": false
                   }
                 },
                 "confidence": { "type": "number" },
@@ -58,10 +62,12 @@ public final class AnthropicLlmPort implements LlmPort {
                     "summary": { "type": "string" },
                     "department": { "type": ["string", "null"] }
                   },
-                  "required": ["reason", "summary"]
+                  "required": ["reason", "summary"],
+                  "additionalProperties": false
                 }
               },
-              "required": ["messages", "confidence"]
+              "required": ["messages", "confidence"],
+              "additionalProperties": false
             }
             """;
 

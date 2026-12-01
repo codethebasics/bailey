@@ -1,5 +1,6 @@
 package io.sector7.bailey.adapters.llm.anthropic;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.sector7.bailey.core.domain.HandoffReason;
 import io.sector7.bailey.core.domain.ReplyPart;
@@ -8,11 +9,14 @@ import io.sector7.bailey.core.port.LlmRequest;
 import io.sector7.bailey.core.port.LlmResponse;
 import io.sector7.bailey.core.port.LlmRole;
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.anthropic.AnthropicChatOptions;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 
+import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -86,5 +90,53 @@ class AnthropicLlmPortTest {
 
         assertThatThrownBy(() -> llmPort.generate(request(List.of(), "oi")))
                 .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void theOutputSchemaDeclaresAdditionalPropertiesFalseOnEveryObjectNode() throws Exception {
+        // bug real, achado chamando a Anthropic de verdade (-Plive manual): a API rejeita
+        // qualquer schema de saida estruturada em que um node "object" nao declare
+        // "additionalProperties": false explicitamente - erro so aparece na chamada real,
+        // nenhum fake de ChatModel valida o schema enviado.
+        chatModel.willRespondWith("""
+                {"messages": [{"text": "ok"}], "confidence": 0.9, "handoff": null}
+                """);
+
+        llmPort.generate(request(List.of(), "oi"));
+
+        AnthropicChatOptions options = (AnthropicChatOptions) chatModel.lastPrompt().getOptions();
+        JsonNode schema = new ObjectMapper().readTree(options.getOutputSchema());
+        assertEveryObjectNodeForbidsAdditionalProperties(schema);
+    }
+
+    private static void assertEveryObjectNodeForbidsAdditionalProperties(JsonNode node) {
+        if (node.isObject() && declaresObjectType(node.path("type"))) {
+            assertThat(node.path("additionalProperties").asBoolean(true))
+                    .as("node sem additionalProperties:false: %s", node)
+                    .isFalse();
+        }
+        if (node.has("properties")) {
+            Iterator<Map.Entry<String, JsonNode>> fields = node.get("properties").fields();
+            while (fields.hasNext()) {
+                assertEveryObjectNodeForbidsAdditionalProperties(fields.next().getValue());
+            }
+        }
+        if (node.has("items")) {
+            assertEveryObjectNodeForbidsAdditionalProperties(node.get("items"));
+        }
+    }
+
+    private static boolean declaresObjectType(JsonNode typeNode) {
+        if (typeNode.isTextual()) {
+            return "object".equals(typeNode.asText());
+        }
+        if (typeNode.isArray()) {
+            for (JsonNode value : typeNode) {
+                if ("object".equals(value.asText())) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 }
