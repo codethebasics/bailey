@@ -169,7 +169,7 @@ pipeline primeiro (testável com fakes), adapter real depois.
 - [x] `send()` respeitando a janela de 24 h (mensagem livre dentro da
       janela desde a última mensagem do contato; só `template` fora
       dela) — `feature/channel-whatsapp-24h-window`
-- [ ] `SpeechToTextPort` via `openai-transcription` (ou equivalente) —
+- [x] `SpeechToTextPort` via `openai-transcription` (ou equivalente) —
       `feature/adapter-stt-openai`
 - [ ] `VisionPort` via modelo multimodal — `feature/adapter-vision`
 
@@ -1170,6 +1170,42 @@ código sem depender da sessão de chat que o gerou.
   de config (próximos dois itens) ainda não compõem nada que chame
   `ChannelPort.send()`. Botões e listas continuam fora do `ChannelPort`
   WhatsApp (sem item no checklist ainda).
+
+### `feature/adapter-stt-openai` (M2)
+
+- **Motivo:** `MediaProcessing` (item anterior) já sabia *chamar*
+  `SpeechToTextPort.transcribe(MediaRef)`, mas a porta não tinha
+  implementação real — sem isso, áudio do WhatsApp nunca vira texto.
+- **Resolve:** `OpenAiSpeechToTextPort` (novo, `bailey-adapters`) usa o
+  `TranscriptionModel` do Spring AI (`spring-ai-starter-model-openai`,
+  já dependência do projeto — mesmo padrão do `AnthropicLlmPort` sobre
+  `ChatModel`). `MediaRef` ganhou `@Nullable String
+  downloadAuthorization` (genérico, não específico de canal, mesmo
+  espírito do `lastInboundMessageAt` do item anterior): quando a mídia
+  só tem `url` (sem `data`), o adapter baixa o conteúdo anexando esse
+  valor como header `Authorization`, se presente.
+  **Decisão de design revisitada:** `WhatsAppCloudChannelAdapter`
+  (`feature/adapter-channel-whatsappcloud`) sempre referencia mídia pelo
+  endpoint de consulta da Graph API a partir do id — e tanto esse
+  lookup quanto a URL temporária que ele devolve exigem o mesmo access
+  token do WhatsApp para download. Esse adapter agora preenche
+  `downloadAuthorization` com esse token (`"Bearer " + accessToken`) ao
+  montar o `MediaRef`, mantendo `OpenAiSpeechToTextPort` sem precisar
+  saber nada sobre WhatsApp — qualquer canal que precise de autenticação
+  para servir sua `url` pode preencher o mesmo campo.
+- **Escopo adiado (deliberado):** nenhum bean `SpeechToTextPort` é
+  composto em `bailey-app` ainda — `OpenAiAudioTranscriptionAutoConfiguration`
+  continua excluída em `application.yml` (só OpenAI para embeddings até
+  agora) e `PipelineConfiguration` continua sem `MediaProcessing`
+  (mesmo padrão já adotado para `Buffer`/`JobScheduler`: sem canal real
+  nem endpoint de webhook compostos ainda, não há nada de verdade para
+  processar). Fica para `feature/channel-webhook-endpoint`, que vai
+  precisar compor todo esse fiação de uma vez.
+- **Classificação de erro (Resilience4j, `TransientException`/
+  `PermanentException` — ARCHITECTURE.md seção 18) não entra aqui**:
+  é infraestrutura cross-cutting de M5, nenhum outro adapter usa ainda
+  (nem `AnthropicLlmPort`); download/transcrição com falha simplesmente
+  propaga a exceção do Spring, sem reclassificar.
 
 ---
 

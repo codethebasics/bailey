@@ -100,6 +100,7 @@ class WhatsAppCloudChannelAdapterTest {
         assertThat(message.media()).isNotNull();
         assertThat(message.media().mimeType()).isEqualTo("image/jpeg");
         assertThat(message.media().url().toString()).isEqualTo("https://graph.facebook.com/v21.0/media-id-123");
+        assertThat(message.media().downloadAuthorization()).isEqualTo("Bearer test-access-token");
     }
 
     @Test

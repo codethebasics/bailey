@@ -281,13 +281,16 @@ public final class WhatsAppCloudChannelAdapter implements ChannelPort {
      * da conta ja ter recebido o rollout - e nao o "url" do payload (que,
      * de qualquer forma, tambem exige o access token para ser baixado).
      * Resolver essa referencia em bytes de fato e responsabilidade de quem
-     * consome (SpeechToTextPort/VisionPort), nao deste adaptador.
+     * consome (SpeechToTextPort/VisionPort), nao deste adaptador - por
+     * isso o access token vai em downloadAuthorization: tanto o lookup na
+     * Graph API quanto a URL temporaria que ele devolve exigem esse mesmo
+     * token para serem baixados.
      */
     private MediaRef toMediaRef(JsonNode mediaNode) {
         String mediaId = requireField(mediaNode, "id");
         String mimeType = requireField(mediaNode, "mime_type");
         URI url = URI.create(graphBaseUrl + "/" + apiVersion + "/" + mediaId);
-        return new MediaRef(url, null, mimeType, null);
+        return new MediaRef(url, null, mimeType, null, "Bearer " + accessToken);
     }
 
     private static String contactName(JsonNode contacts, String waId) {

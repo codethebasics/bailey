@@ -45,7 +45,7 @@ class ReplyPartTest {
 
     @Test
     void mediaPartAllowsNullCaption() {
-        MediaRef media = new MediaRef(java.net.URI.create("https://cdn.example.com/a.png"), null, "image/png", null);
+        MediaRef media = new MediaRef(java.net.URI.create("https://cdn.example.com/a.png"), null, "image/png", null, null);
         ReplyPart part = new ReplyPart.Media(media, null);
 
         ReplyPart.Media mediaPart = (ReplyPart.Media) part;
