@@ -25,9 +25,12 @@ import javax.crypto.spec.SecretKeySpec;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -39,16 +42,17 @@ import java.util.Objects;
  * feature/channel-config-whatsappcloud, nao deste adaptador.
  *
  * <p>Escopo deste item: parseWebhook (texto, imagem, audio, documento),
- * verifyWebhook (X-Hub-Signature-256) e send de mensagem de texto livre.
- * Botoes/listas/templates e a janela de 24h ficam para itens seguintes do
- * checklist - por isso capabilities() aqui e tudo falso e send() rejeita
- * qualquer ReplyPart que nao seja Text.
+ * verifyWebhook (X-Hub-Signature-256) e send de mensagem de texto livre
+ * ou template aprovado, respeitando a janela de 24h (ARCHITECTURE.md
+ * secao 6.7). Botoes e listas ficam para um item futuro - por isso
+ * capabilities() so marca templates como suportado.
  */
 public final class WhatsAppCloudChannelAdapter implements ChannelPort {
 
     private static final String KIND = "whatsapp-cloud";
     private static final String SIGNATURE_HEADER = "X-Hub-Signature-256";
     private static final String SIGNATURE_PREFIX = "sha256=";
+    private static final Duration MESSAGING_WINDOW = Duration.ofHours(24);
 
     private final BotId botId;
     private final String phoneNumberId;
@@ -58,6 +62,7 @@ public final class WhatsAppCloudChannelAdapter implements ChannelPort {
     private final String graphBaseUrl;
     private final RestClient restClient;
     private final ObjectMapper objectMapper;
+    private final Clock clock;
 
     public WhatsAppCloudChannelAdapter(
             BotId botId,
@@ -66,9 +71,10 @@ public final class WhatsAppCloudChannelAdapter implements ChannelPort {
             String appSecret,
             String apiVersion,
             RestClient restClient,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            Clock clock) {
         this(botId, phoneNumberId, accessToken, appSecret, apiVersion, "https://graph.facebook.com",
-                restClient, objectMapper);
+                restClient, objectMapper, clock);
     }
 
     /**
@@ -86,7 +92,8 @@ public final class WhatsAppCloudChannelAdapter implements ChannelPort {
             String apiVersion,
             String graphBaseUrl,
             RestClient restClient,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            Clock clock) {
         this.botId = Objects.requireNonNull(botId, "botId");
         this.phoneNumberId = requireNonBlank(phoneNumberId, "phoneNumberId");
         this.accessToken = requireNonBlank(accessToken, "accessToken");
@@ -95,6 +102,7 @@ public final class WhatsAppCloudChannelAdapter implements ChannelPort {
         this.graphBaseUrl = requireNonBlank(graphBaseUrl, "graphBaseUrl");
         this.restClient = Objects.requireNonNull(restClient, "restClient");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper");
+        this.clock = Objects.requireNonNull(clock, "clock");
     }
 
     @Override
@@ -151,20 +159,84 @@ public final class WhatsAppCloudChannelAdapter implements ChannelPort {
         Objects.requireNonNull(to, "to");
         Objects.requireNonNull(parts, "parts");
         Objects.requireNonNull(ctx, "ctx");
+        if (parts.isEmpty()) {
+            throw new IllegalArgumentException("parts nao pode ser vazio");
+        }
 
         String phone = to.phone();
         if (phone == null || phone.isBlank()) {
             throw new IllegalArgumentException("ContactRef.phone e obrigatorio para enviar via WhatsApp Cloud API");
         }
 
-        String text = asFreeText(parts);
+        if (parts.size() == 1 && parts.get(0) instanceof ReplyPart.Template template) {
+            return sendTemplate(phone, template);
+        }
+
+        if (!withinMessagingWindow(ctx)) {
+            return new SendResult(false, null,
+                    "Fora da janela de 24h do WhatsApp (ou ultima mensagem do contato desconhecida) - "
+                            + "envie um ReplyPart.Template aprovado em vez de texto livre");
+        }
+
+        return sendText(phone, asFreeText(parts));
+    }
+
+    @Override
+    public ChannelCapabilities capabilities() {
+        return new ChannelCapabilities(false, false, true);
+    }
+
+    /**
+     * Sem lastInboundMessageAt (desconhecido) e tratado como fora da
+     * janela - mandar texto livre sem certeza da janela e garantia de
+     * rejeicao pela Meta (erro 131047); o lado seguro e exigir template.
+     */
+    private boolean withinMessagingWindow(SendContext ctx) {
+        Instant lastInboundMessageAt = ctx.lastInboundMessageAt();
+        if (lastInboundMessageAt == null) {
+            return false;
+        }
+        return !clock.instant().isAfter(lastInboundMessageAt.plus(MESSAGING_WINDOW));
+    }
+
+    private SendResult sendText(String phone, String text) {
         Map<String, Object> body = Map.of(
                 "messaging_product", "whatsapp",
                 "recipient_type", "individual",
                 "to", phone,
                 "type", "text",
                 "text", Map.of("body", text));
+        return postMessage(body);
+    }
 
+    /**
+     * Template funciona dentro ou fora da janela (so e obrigatorio fora
+     * dela) - por isso nao passa por withinMessagingWindow. Components so
+     * entra se houver parametros; templates sem variavel nao tem corpo
+     * parametrizado.
+     */
+    private SendResult sendTemplate(String phone, ReplyPart.Template template) {
+        Map<String, Object> templateBody = new LinkedHashMap<>();
+        templateBody.put("name", template.name());
+        templateBody.put("language", Map.of("code", template.language()));
+        if (!template.params().isEmpty()) {
+            List<Map<String, Object>> parameters = new ArrayList<>();
+            for (String param : template.params()) {
+                parameters.add(Map.of("type", "text", "text", param));
+            }
+            templateBody.put("components", List.of(Map.of("type", "body", "parameters", parameters)));
+        }
+
+        Map<String, Object> body = Map.of(
+                "messaging_product", "whatsapp",
+                "recipient_type", "individual",
+                "to", phone,
+                "type", "template",
+                "template", templateBody);
+        return postMessage(body);
+    }
+
+    private SendResult postMessage(Map<String, Object> body) {
         try {
             Map<?, ?> response = restClient.post()
                     .uri(graphBaseUrl + "/{version}/{phoneNumberId}/messages", apiVersion, phoneNumberId)
@@ -179,11 +251,6 @@ public final class WhatsAppCloudChannelAdapter implements ChannelPort {
         } catch (RestClientException e) {
             return new SendResult(false, null, e.getMessage());
         }
-    }
-
-    @Override
-    public ChannelCapabilities capabilities() {
-        return new ChannelCapabilities(false, false, false);
     }
 
     private InboundMessage toInboundMessage(JsonNode messageNode, JsonNode contacts) {
@@ -238,7 +305,8 @@ public final class WhatsAppCloudChannelAdapter implements ChannelPort {
         for (ReplyPart part : parts) {
             if (!(part instanceof ReplyPart.Text text)) {
                 throw new UnsupportedOperationException(
-                        "WhatsAppCloudChannelAdapter so envia ReplyPart.Text neste momento (" + part.getClass().getSimpleName()
+                        "WhatsAppCloudChannelAdapter so envia ReplyPart.Text (texto livre) ou um unico "
+                                + "ReplyPart.Template (" + part.getClass().getSimpleName()
                                 + " fica para um item futuro do checklist)");
             }
             texts.add(text.text());

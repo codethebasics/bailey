@@ -21,7 +21,10 @@ import org.springframework.web.client.RestClient;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -31,6 +34,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -38,6 +42,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class WhatsAppCloudChannelAdapterTest {
 
     private static final String APP_SECRET = "test-app-secret";
+    private static final Instant NOW = Instant.parse("2026-12-01T12:00:00Z");
+    private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
 
     private WireMockServer wireMock;
     private ChannelPort adapter;
@@ -49,7 +55,7 @@ class WhatsAppCloudChannelAdapterTest {
         RestClient restClient = RestClient.create();
         adapter = new WhatsAppCloudChannelAdapter(
                 new BotId("exemplo"), "123456123", "test-access-token", APP_SECRET, "v21.0",
-                restClient, new ObjectMapper());
+                restClient, new ObjectMapper(), CLOCK);
     }
 
     @AfterEach
@@ -155,7 +161,7 @@ class WhatsAppCloudChannelAdapterTest {
     }
 
     @Test
-    void sendPostsFreeTextToTheGraphApiAndReturnsTheProviderMessageId() {
+    void sendPostsFreeTextToTheGraphApiWhenWithinThe24hWindow() {
         wireMock.stubFor(post(urlEqualTo("/v21.0/123456123/messages"))
                 .withHeader("Authorization", equalTo("Bearer test-access-token"))
                 .withRequestBody(equalToJson("""
@@ -174,7 +180,7 @@ class WhatsAppCloudChannelAdapterTest {
 
         adapter = adapterPointingAt(wireMock.baseUrl());
         ContactRef to = new ContactRef("16315551234", "16315551234", "Kerry Fisher");
-        SendContext ctx = new SendContext(new BotId("exemplo"), new ConversationId(UUID.randomUUID()));
+        SendContext ctx = new SendContext(new BotId("exemplo"), new ConversationId(UUID.randomUUID()), NOW.minusSeconds(60));
 
         SendResult result = adapter.send(to, List.of(new ReplyPart.Text("ola")), ctx);
 
@@ -184,13 +190,38 @@ class WhatsAppCloudChannelAdapterTest {
     }
 
     @Test
+    void sendRejectsFreeTextWhenOutsideThe24hWindow() {
+        adapter = adapterPointingAt(wireMock.baseUrl());
+        ContactRef to = new ContactRef("16315551234", "16315551234", null);
+        SendContext ctx = new SendContext(
+                new BotId("exemplo"), new ConversationId(UUID.randomUUID()), NOW.minus(Duration.ofHours(24).plusSeconds(1)));
+
+        SendResult result = adapter.send(to, List.of(new ReplyPart.Text("ola")), ctx);
+
+        assertThat(result.success()).isFalse();
+        assertThat(result.error()).containsIgnoringCase("janela").containsIgnoringCase("template");
+        wireMock.verify(0, postRequestedFor(urlEqualTo("/v21.0/123456123/messages")));
+    }
+
+    @Test
+    void sendRejectsFreeTextWhenTheLastInboundMessageIsUnknown() {
+        adapter = adapterPointingAt(wireMock.baseUrl());
+        ContactRef to = new ContactRef("16315551234", "16315551234", null);
+        SendContext ctx = new SendContext(new BotId("exemplo"), new ConversationId(UUID.randomUUID()), null);
+
+        SendResult result = adapter.send(to, List.of(new ReplyPart.Text("ola")), ctx);
+
+        assertThat(result.success()).isFalse();
+    }
+
+    @Test
     void sendReturnsAFailedResultWhenTheGraphApiRejectsTheRequest() {
         wireMock.stubFor(post(urlEqualTo("/v21.0/123456123/messages"))
                 .willReturn(aResponse().withStatus(401).withBody("{\"error\":{\"message\":\"invalid token\"}}")));
 
         adapter = adapterPointingAt(wireMock.baseUrl());
         ContactRef to = new ContactRef("16315551234", "16315551234", null);
-        SendContext ctx = new SendContext(new BotId("exemplo"), new ConversationId(UUID.randomUUID()));
+        SendContext ctx = new SendContext(new BotId("exemplo"), new ConversationId(UUID.randomUUID()), NOW.minusSeconds(60));
 
         SendResult result = adapter.send(to, List.of(new ReplyPart.Text("ola")), ctx);
 
@@ -199,18 +230,56 @@ class WhatsAppCloudChannelAdapterTest {
     }
 
     @Test
-    void sendRejectsReplyPartsOtherThanText() {
-        ContactRef to = new ContactRef("16315551234", "16315551234", null);
-        SendContext ctx = new SendContext(new BotId("exemplo"), new ConversationId(UUID.randomUUID()));
+    void sendPostsATemplateEvenOutsideThe24hWindow() {
+        wireMock.stubFor(post(urlEqualTo("/v21.0/123456123/messages"))
+                .withRequestBody(equalToJson("""
+                        {
+                          "messaging_product": "whatsapp",
+                          "recipient_type": "individual",
+                          "to": "16315551234",
+                          "type": "template",
+                          "template": {
+                            "name": "confirmacao_pedido",
+                            "language": { "code": "pt_BR" },
+                            "components": [
+                              {
+                                "type": "body",
+                                "parameters": [ { "type": "text", "text": "Bruno" }, { "type": "text", "text": "123" } ]
+                              }
+                            ]
+                          }
+                        }
+                        """, true, true))
+                .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                { "messages": [ { "id": "wamid.TPL1" } ] }
+                                """)));
 
-        assertThatThrownBy(() -> adapter.send(to, List.of(new ReplyPart.Template("t", "pt_BR", List.of())), ctx))
+        adapter = adapterPointingAt(wireMock.baseUrl());
+        ContactRef to = new ContactRef("16315551234", "16315551234", null);
+        SendContext ctx = new SendContext(
+                new BotId("exemplo"), new ConversationId(UUID.randomUUID()), NOW.minus(Duration.ofDays(10)));
+
+        SendResult result = adapter.send(
+                to, List.of(new ReplyPart.Template("confirmacao_pedido", "pt_BR", List.of("Bruno", "123"))), ctx);
+
+        assertThat(result.success()).isTrue();
+        assertThat(result.providerMessageId()).isEqualTo("wamid.TPL1");
+    }
+
+    @Test
+    void sendRejectsReplyPartsOtherThanTextOrTemplate() {
+        ContactRef to = new ContactRef("16315551234", "16315551234", null);
+        SendContext ctx = new SendContext(new BotId("exemplo"), new ConversationId(UUID.randomUUID()), NOW);
+
+        assertThatThrownBy(() -> adapter.send(to, List.of(new ReplyPart.Buttons("oi", List.of())), ctx))
                 .isInstanceOf(UnsupportedOperationException.class);
     }
 
     private ChannelPort adapterPointingAt(String baseUrl) {
         return new WhatsAppCloudChannelAdapter(
                 new BotId("exemplo"), "123456123", "test-access-token", APP_SECRET, "v21.0", baseUrl,
-                RestClient.create(), new ObjectMapper());
+                RestClient.create(), new ObjectMapper(), CLOCK);
     }
 
     private static RawRequest jsonRequest(String json) {

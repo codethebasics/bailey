@@ -166,7 +166,7 @@ pipeline primeiro (testável com fakes), adapter real depois.
 - [x] `WhatsAppCloudChannelAdapter`: `parseWebhook` (payload da Meta →
       `InboundMessage`), `verifyWebhook` (assinatura HMAC), `send` de
       mensagem de texto livre — `feature/adapter-channel-whatsappcloud`
-- [ ] `send()` respeitando a janela de 24 h (mensagem livre dentro da
+- [x] `send()` respeitando a janela de 24 h (mensagem livre dentro da
       janela desde a última mensagem do contato; só `template` fora
       dela) — `feature/channel-whatsapp-24h-window`
 - [ ] `SpeechToTextPort` via `openai-transcription` (ou equivalente) —
@@ -1139,6 +1139,37 @@ código sem depender da sessão de chat que o gerou.
   (o `wiremock-jetty12` declara esses artefatos na própria versão,
   12.0.30, que não combina com o `jetty-util` 12.1.15 do BOM —
   `NoSuchMethodError` em tempo de execução até alinhar as duas).
+
+### `feature/channel-whatsapp-24h-window` (M2)
+
+- **Motivo:** o item anterior só implementava texto livre em `send()`;
+  fora da janela de 24h desde a última mensagem do contato, a Graph API
+  rejeita texto livre (erro 131047) — sem essa regra, `send()` mentiria
+  sobre poder sempre mandar texto.
+- **Resolve:** `SendContext` (core, `bailey-core`) ganhou
+  `@Nullable Instant lastInboundMessageAt` — dado genérico (quando foi a
+  última mensagem do contato), não específico de WhatsApp; cada canal
+  decide se usa. `WhatsAppCloudChannelAdapter.send()`:
+  - `ReplyPart.Text`: só envia se `lastInboundMessageAt` estiver dentro
+    das últimas 24h (`Clock` injetado, não `Instant.now()` direto, mesmo
+    padrão do `Dispatcher`). **Desconhecido (`null`) é tratado como fora
+    da janela** — mandar texto livre sem certeza da janela é garantia de
+    rejeição pela Meta, então o lado seguro é exigir template.
+  - `ReplyPart.Template` (único na lista): sempre permitido, dentro ou
+    fora da janela — monta `type: "template"` com `language.code` e,
+    se houver `params`, um `components[0].type: "body"` com os
+    parâmetros posicionais. `capabilities()` passa a marcar
+    `templates: true`.
+  - Fora da janela com `Text`: retorna `SendResult` com `success=false`
+    (não lança exceção) — o chamador decide se tenta de novo com um
+    template; nenhuma chamada HTTP é feita (verificado com
+    `wireMock.verify(0, postRequestedFor(...))`).
+- **Escopo adiado (deliberado):** quem preenche `lastInboundMessageAt`
+  de verdade (consultando `ConversationStore`) é a composição da
+  aplicação — ainda não existe, porque o endpoint de webhook e o wiring
+  de config (próximos dois itens) ainda não compõem nada que chame
+  `ChannelPort.send()`. Botões e listas continuam fora do `ChannelPort`
+  WhatsApp (sem item no checklist ainda).
 
 ---
 
