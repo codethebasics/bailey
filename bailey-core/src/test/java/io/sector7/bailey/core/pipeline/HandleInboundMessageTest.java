@@ -7,6 +7,7 @@ import io.sector7.bailey.core.domain.Conversation;
 import io.sector7.bailey.core.domain.ConversationState;
 import io.sector7.bailey.core.domain.HandoffReason;
 import io.sector7.bailey.core.domain.InboundMessage;
+import io.sector7.bailey.core.domain.MediaRef;
 import io.sector7.bailey.core.domain.MessageType;
 import io.sector7.bailey.core.domain.OffHoursBehavior;
 import io.sector7.bailey.core.domain.OutboundReply;
@@ -14,8 +15,10 @@ import io.sector7.bailey.core.domain.ReplyPart;
 import io.sector7.bailey.core.domain.SourceRef;
 import io.sector7.bailey.core.port.KnowledgeChunk;
 import io.sector7.bailey.core.port.LlmResponse;
+import io.sector7.bailey.core.port.Transcription;
 import org.junit.jupiter.api.Test;
 
+import java.net.URI;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -43,9 +46,12 @@ class HandleInboundMessageTest {
     private final Dispatcher dispatcher = new Dispatcher(store, handoffPort, events, tx, clock);
     private final InMemoryJobScheduler jobScheduler = new InMemoryJobScheduler();
     private final Buffer buffer = new Buffer(jobScheduler);
+    private final StaticSpeechToTextPort speechToText = new StaticSpeechToTextPort();
+    private final StaticVisionPort vision = new StaticVisionPort();
+    private final MediaProcessing media = new MediaProcessing(speechToText, vision);
 
-    private final HandleInboundMessage handler =
-            new HandleInboundMessage(ingest, policies, agent, guardrails, dispatcher, clock, buffer, Duration.ofSeconds(6));
+    private final HandleInboundMessage handler = new HandleInboundMessage(
+            ingest, policies, agent, guardrails, dispatcher, clock, buffer, Duration.ofSeconds(6), media);
 
     private final BotId botId = new BotId("clinica-sorriso");
     private final SourceRef source = new SourceRef("http", null, "n8n-exec-1");
@@ -222,6 +228,38 @@ class HandleInboundMessageTest {
         OutboundReply reply = handler.processBufferedTurn(conversation, combined, baseConfig().build());
 
         assertThat(reply.messages()).containsExactly(new ReplyPart.Text("Atendemos sim!"));
+        assertThat(llm.callCount()).isEqualTo(1);
+    }
+
+    @Test
+    void anAudioMessageIsTranscribedBeforePoliciesAndTheAgentSeeTheText() {
+        speechToText.willReturn(new Transcription("quero falar com atendente", "pt"));
+        MediaRef audioRef = new MediaRef(URI.create("https://cdn.example.com/a.ogg"), null, "audio/ogg", 4);
+        InboundMessage audio = new InboundMessage("msg-audio-1", botId, source, contactRef, null,
+                MessageType.AUDIO, null, audioRef, Instant.parse("2026-11-30T12:00:00Z"), java.util.Map.of());
+
+        Optional<OutboundReply> result = handler.handle(audio, "trace-1", baseConfig().build());
+
+        // a transcricao contem a palavra-chave de transbordo - prova que as Politicas
+        // avaliaram o texto transcrito, nao o audio cru (que nao tem texto nenhum).
+        assertThat(result).isPresent();
+        assertThat(result.get().handoff().reason()).isEqualTo(HandoffReason.USER_REQUEST);
+        assertThat(llm.callCount()).isZero();
+    }
+
+    @Test
+    void anImageMessageIsDescribedBeforeReachingTheAgent() {
+        vision.willReturn("Foto de um comprovante de pagamento, sem pergunta clara.");
+        knowledge.withChunks(List.of(new KnowledgeChunk("doc-1", "info", 0.9, java.util.Map.of())));
+        llm.willReturn(new LlmResponse(List.of(new ReplyPart.Text("Recebido!")), List.of(), 0.9, null));
+        MediaRef imageRef = new MediaRef(URI.create("https://cdn.example.com/a.png"), null, "image/png", null);
+        InboundMessage image = new InboundMessage("msg-image-1", botId, source, contactRef, null,
+                MessageType.IMAGE, null, imageRef, Instant.parse("2026-11-30T12:00:00Z"), java.util.Map.of());
+
+        Optional<OutboundReply> result = handler.handle(image, "trace-1", baseConfig().build());
+
+        assertThat(result).isPresent();
+        assertThat(result.get().messages()).containsExactly(new ReplyPart.Text("Recebido!"));
         assertThat(llm.callCount()).isEqualTo(1);
     }
 }
