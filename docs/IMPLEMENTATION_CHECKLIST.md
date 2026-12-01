@@ -903,6 +903,37 @@ código sem depender da sessão de chat que o gerou.
   (seção "Tags de entrega" acima): só nos marcos M1–M5 do `AGENTS.md`,
   quando completos e demonstráveis de ponta a ponta — não a cada feature.
 
+### `fix/security-error-dispatch` (pós-tag `m1-cerebro`)
+
+- **Motivo:** testando manualmente contra Postgres e Claude reais (depois
+  da tag `m1-cerebro`), uma pergunta real voltou `401` em vez de uma
+  resposta ou de um erro mapeado. Investigando: qualquer exceção não
+  coberta por `ApiExceptionHandler` (nesse caso, um erro do provedor
+  Anthropic) aciona o forward interno do `ErrorPageFilter` do Spring Boot
+  para `/error`; como a sessão é *stateless* (sem repositório de
+  contexto), essa segunda passada pela cadeia de segurança não tem
+  autenticação nenhuma para reaproveitar, cai anônima e é negada — o
+  cliente via `401` em vez do erro real (`500`, ou um `404` de rota
+  inexistente). Mascarava **qualquer** erro não mapeado da API inteira.
+  Nenhum teste automatizado pegava isso: cada um testa a segurança OU o
+  mapeamento de erro isoladamente (`@WebMvcTest` nem carrega
+  `SecurityConfiguration`; os testes de segurança sempre usam exceções já
+  mapeadas ou o caminho feliz) — nunca as duas coisas juntas com uma
+  falha de verdade no meio.
+- **Resolve:** `SecurityConfiguration` ganha `.requestMatchers("/error").permitAll()`,
+  ao lado do `/actuator/**` já liberado. `ErrorDispatchSecurityTest`
+  (novo) prova isso contra um servidor real (`webEnvironment = RANDOM_PORT`
+  + `RestTemplate` simples) — `MockMvc` não reproduz o forward do
+  `ErrorPageFilter` (é um mecanismo do container embarcado), por isso
+  não dava pra testar isso nos moldes de `SecurityFilterChainTest`.
+  **Pegadinha de Spring Boot 4 descoberta no caminho:** `TestRestTemplate`
+  saiu de `spring-boot-test` para o módulo `spring-boot-resttestclient`
+  (pacote `org.springframework.boot.resttestclient`), mas mesmo
+  adicionando a dependência o bean não ficou disponível via
+  `@Autowired` neste teste — a autoconfiguração dessa relocação ainda
+  não está estável nesta versão; o teste usa um `RestTemplate` comum
+  contra `@LocalServerPort` em vez disso.
+
 ---
 
 ## Como retomar
