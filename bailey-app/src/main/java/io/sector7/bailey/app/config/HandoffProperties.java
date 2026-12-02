@@ -10,12 +10,20 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * WhatsAppCloudProperties.
  */
 @ConfigurationProperties(prefix = "bailey.handoff")
-public record HandoffProperties(String adapter, @Nullable Webhook webhook) {
+public record HandoffProperties(String adapter, @Nullable Webhook webhook, @Nullable WhatsappNotify whatsappNotify) {
 
     public HandoffProperties {
         adapter = adapter == null || adapter.isBlank() ? "logging" : adapter;
     }
 
     public record Webhook(@Nullable String url, @Nullable String secret) {
+    }
+
+    /** channelKind: qual ChannelPort já configurado usar para notificar (default "whatsapp-cloud"). */
+    public record WhatsappNotify(@Nullable String attendantPhoneNumber, @Nullable String channelKind) {
+
+        public WhatsappNotify {
+            channelKind = channelKind == null || channelKind.isBlank() ? "whatsapp-cloud" : channelKind;
+        }
     }
 }

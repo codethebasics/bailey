@@ -242,7 +242,7 @@ isso com entrega de fato, selecionável por configuração do bot.
       mesmo padrão de seleção único-bean do `WhatsAppCloudChannelAdapter`
       — M1: um bot por instância, ARCHITECTURE.md seção 14) —
       `feature/adapter-handoff-webhook`
-- [ ] `WhatsAppNotifyHandoffPort`: notifica um número humano via
+- [x] `WhatsAppNotifyHandoffPort`: notifica um número humano via
       `ChannelPort` já existente (Cloud API/Evolution) — `feature/adapter-handoff-whatsapp-notify`
 - [ ] `ChatwootHandoffPort`: cria contato/conversa no Chatwoot via API
       real e encaminha as mensagens — `feature/adapter-handoff-chatwoot`
@@ -1699,6 +1699,37 @@ código sem depender da sessão de chat que o gerou.
     atendente) — gap que nenhum item anterior cobria. Virou um item novo
     e explícito (`feature/pipeline-forward-to-handoff`, seção 12) em vez
     de ser resolvido por acidente dentro deste.
+
+### `feature/adapter-handoff-whatsapp-notify` (M3)
+
+- **Motivo:** segundo adapter de entrega de transbordo — para clientes
+  pequenos sem CRM/webhook próprio, avisar um número humano direto pelo
+  WhatsApp já configurado é mais simples que montar um receptor de
+  webhook (ARCHITECTURE.md seção 8: "útil para clientes pequenos").
+- **Resolve:** `WhatsAppNotifyHandoffPort` (novo, `bailey-adapters`):
+  `open`/`forwardUserMessage` montam uma mensagem de texto legível
+  (contato, departamento, resumo/texto da mensagem) e chamam
+  `ChannelPort.send` do canal **já configurado** na instância (Cloud API
+  ou Evolution) — não é um canal novo, reaproveita o que `ChannelWebhookController`
+  já usa para falar com o cliente. `SendContext.lastInboundMessageAt`
+  vai `null` de propósito: não há como saber quando o atendente mandou
+  a última mensagem pro número do bot, e isso é correto mesmo no
+  WhatsApp Cloud API real (mensagem livre só dentro da janela de sessão
+  de quem recebe — notificar o atendente é, para a Meta, uma conversa
+  de negócio como qualquer outra). Falha no `send()` vira
+  `PermanentException` (um `SendResult.error()` não distingue
+  transitório de definitivo, então não dá pra escolher entre
+  `TransientException`/`PermanentException` com segurança aqui).
+  - `HandoffConfiguration` ganha `bailey.handoff.adapter=whatsapp-notify`,
+    resolvendo o `ChannelPort` pelo `ChannelPortRegistry` já existente
+    (`bailey.handoff.whatsapp-notify.channel-kind`, default
+    `whatsapp-cloud`) — falha no startup se o `attendant-phone-number`
+    não vier configurado ou se o `channel-kind` não corresponder a
+    nenhum canal habilitado (`HandoffConfigurationTest` ampliado).
+  - Mesma lacuna observada em `feature/adapter-handoff-webhook`
+    continua deliberadamente fora de escopo aqui: `forwardUserMessage`
+    tem uma implementação real, mas nada no pipeline a chama ainda
+    (`feature/pipeline-forward-to-handoff`, seção 12, segue pendente).
 
 ---
 
