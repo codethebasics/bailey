@@ -283,10 +283,11 @@ lê os eventos pendentes e entrega por HTTP a quem assinou.
       `handoff:write` (os dois — ARCHITECTURE.md seção 9, não
       `events:manage`; escopo já existe no modelo de `ApiKey` — é texto
       livre, não um enum) — `feature/channel-handoff-api`
-- [ ] Modo `callback` do canal cérebro: `reply_mode: callback` responde
+- [x] Modo `callback` do canal cérebro: `reply_mode: callback` responde
       `202` imediato e entrega a resposta depois via `POST` assinado para
-      `callback_url` (configurável no `BotConfig` ou por requisição,
-      ARCHITECTURE.md seção 9) — `feature/channel-brain-callback-mode`
+      `callback_url` (por requisição, não `BotConfig` — contrato não
+      documentado em `ARCHITECTURE.md`, decidido ao implementar; ver
+      Histórico) — `feature/channel-brain-callback-mode`
 
 ## 15. Entrega do marco M3 (Humano e eventos)
 
@@ -1958,6 +1959,62 @@ código sem depender da sessão de chat que o gerou.
   - **Pendente, deliberadamente fora desta branch**: modo `callback` do
     canal cérebro (segundo bullet desta seção) — item independente,
     `feature/channel-brain-callback-mode`.
+
+### `feature/channel-brain-callback-mode` (M3, parte 2 — modo callback)
+
+- **Motivo:** fecha a seção 14 do M3 — `reply_mode: callback` ainda
+  respondia `501` desde M1 (`MessagesController` só suportava `sync`).
+- **Descoberta ao pesquisar antes de implementar**: `ARCHITECTURE.md`
+  **não documenta o contrato do modo callback em lugar nenhum** — nem o
+  formato de `callback_url`, nem o esquema de assinatura, nem onde o
+  segredo vem de (confirmado por busca textual no arquivo inteiro,
+  case-insensitive). Diferente da pesquisa de contratos de terceiros
+  (Evolution API, Chatwoot), aqui não há nada para pesquisar — é a
+  própria API do Bailey, meu desenho. Decisões tomadas, documentadas
+  aqui por não estarem em nenhum outro lugar:
+  - `callback_url` vem **por requisição** (campo no envelope de
+    `POST /v1/messages`), não do `BotConfig` — cada chamada pode
+    calar para um destino diferente (ex. múltiplos workflows n8n),
+    mesmo modelo de "quem chama decide" já usado por `reply_mode`.
+  - Assinatura reaproveita o esquema já estabelecido (`X-Bailey-Event-Id`/`Timestamp`/`Signature`,
+    HMAC-SHA256 de `timestamp + "." + body`) — mesmo de `WebhookHandoffPort`/`WebhookDeliveryJob`,
+    por consistência entre todo POST assinado que o Bailey emite.
+  - O segredo é **único por instância** (`bailey.channel.callback.secret`),
+    não um segredo por chamada/assinatura como em `webhook_subscriptions` —
+    não há um cadastro de "quem assina o quê" para o modo cérebro, é
+    sempre o mesmo integrador chamando `/v1/messages`.
+  - **Sem retentativa nem persistência** (ao contrário de `webhook_deliveries`):
+    se a entrega falhar, só loga. Quem chamou já recebeu `202` e não há
+    outro canal pra avisar da falha. Documentado como limitação
+    conhecida — se vier a importar na prática, é o gatilho para dar a
+    este modo o mesmo tratamento do outbox.
+- **Resolve:**
+  - `InboundHttpEnvelope`/`HttpChannelAdapter` ganham `callback_url`,
+    repassado pra metadata só quando presente (sem isso,
+    `parseWebhookDefaultsMetadataToJustReplyModeWhenAbsent`, teste já
+    existente, quebraria com uma chave de valor nulo).
+  - `CallbackNotifier` (novo, `bailey-app`): roda o pipeline completo
+    (`HandleInboundMessage.handle`) fora da requisição original, num
+    `Executors.newVirtualThreadPerTaskExecutor()` dedicado, e entrega o
+    mesmo formato de corpo que o modo `sync` já devolve
+    (`MessagesController.toResponseBody`, agora package-private em vez
+    de privado).
+  - `@Nullable` de propósito (mesmo padrão do `Buffer`/`HandoffTimeout`):
+    sem `bailey.channel.callback.secret` configurado, o bean não é
+    composto (`ChannelConfiguration`) e `reply_mode=callback` responde
+    `501` em vez de assinar com um segredo vazio — nunca assina
+    inseguro.
+  - `MessagesController.receive()`: `callback` vira um branch dedicado
+    (valida `callback_url`, aceita com `202`, delega pro notifier);
+    `channel` continua `501` (sem `ChannelPort` de push associado a uma
+    chamada do modo cérebro).
+  - `CallbackModeEndToEndTest` (novo, Testcontainers + Spring context
+    completo + WireMock + API key real via `api_keys`): primeira prova
+    de ponta a ponta do modo callback, passando pela cadeia real de
+    segurança (não um teste isolado como os outros `/v1/messages`
+    anteriores, que usam `@WebMvcTest` sem security) — primeira vez
+    que um teste deste projeto chama `/v1/messages` com uma API key de
+    verdade seedada na tabela `api_keys`.
 
 ---
 

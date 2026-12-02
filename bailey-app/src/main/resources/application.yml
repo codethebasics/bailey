@@ -110,6 +110,13 @@ bailey:
   # normalmente, so o canal "whatsapp-cloud" nao existe (ver
   # WhatsAppCloudChannelConfiguration). access-token/phone-number-id/
   # app-secret/verify-token sem default de proposito (AGENTS.md regra 11).
+  # reply_mode=callback do canal cerebro (feature/channel-brain-callback-mode) -
+  # sem default de proposito (AGENTS.md regra 11): sem segredo configurado,
+  # CallbackNotifier simplesmente nao e composto (ChannelConfiguration) e
+  # reply_mode=callback responde 501 em vez de assinar com um segredo vazio.
+  channel:
+    callback:
+      secret: ${BAILEY_CALLBACK_SECRET:}
   channels:
     whatsapp-cloud:
       enabled: ${WHATSAPP_ENABLED:false}

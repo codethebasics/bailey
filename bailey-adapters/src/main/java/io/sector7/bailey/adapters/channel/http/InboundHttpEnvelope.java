@@ -14,6 +14,7 @@ import java.util.Map;
 record InboundHttpEnvelope(
         @JsonProperty("bot_id") String botId,
         @JsonProperty("reply_mode") String replyMode,
+        @JsonProperty("callback_url") String callbackUrl,
         ContactEnvelope contact,
         MessageEnvelope message,
         Map<String, Object> metadata
