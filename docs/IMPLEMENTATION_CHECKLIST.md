@@ -268,9 +268,9 @@ lê os eventos pendentes e entrega por HTTP a quem assinou.
       documenta; listar/remover ficam para quando houver necessidade
       real) — migração `webhook_subscriptions` incluída aqui (precisa
       existir para o endpoint funcionar) — `feature/channel-webhook-subscriptions-api`
-- [ ] Migração Flyway para `webhook_deliveries` (ARCHITECTURE.md seção 15)
+- [x] Migração Flyway para `webhook_deliveries` (ARCHITECTURE.md seção 15)
       — parte de `feature/adapter-webhook-delivery`
-- [ ] Job de entrega (`Scheduler`/db-scheduler, mesmo padrão do buffer):
+- [x] Job de entrega (`Scheduler`/db-scheduler, mesmo padrão do buffer):
       lê `outbox_events` pendentes, casa com `webhook_subscriptions`,
       assina (`X-Bailey-Event-Id`/`X-Bailey-Timestamp`/`X-Bailey-Signature`),
       entrega via `POST`, retentativa exponencial, move pra DLQ após o
@@ -1868,6 +1868,55 @@ código sem depender da sessão de chat que o gerou.
   - `bot_id` da assinatura vem de `BotProperties` (instância), não do
     corpo da requisição — mesmo modelo de M1 (um bot por instância) já
     usado por `ApiKeyAuthenticationFilter`.
+
+### `feature/adapter-webhook-delivery` (M3)
+
+- **Motivo:** último item da seção 13 — assinatura de webhook (item
+  anterior) sem nada que de fato entregue é só metade do trabalho;
+  fecha a entrega de eventos de integração de ponta a ponta.
+- **Resolve:**
+  - Migração `V9__webhook_deliveries_schema.sql`: uma linha por par
+    (evento, assinatura), `UNIQUE (event_id, subscription_id)` — não
+    reentrega o mesmo evento pra mesma assinatura duas vezes mesmo que
+    o fan-out rode de novo antes do evento mudar de status.
+  - `WebhookDeliveryJob` (novo, `bailey-adapters`, mesmo estilo SQL
+    explícito de `PostgresOutboxEventPublisher`) com duas fases por
+    execução: **fan-out** (todo `outbox_events` com `status='pending'`
+    casa com `webhook_subscriptions` do mesmo bot via `jsonb_exists`
+    — não o operador `?`, que conflita com o parser de parâmetros
+    nomeados do `JdbcClient`/Spring; cada par gera uma linha em
+    `webhook_deliveries`; o evento vira `'dispatched'` mesmo sem
+    nenhuma assinatura combinar, estado terminal válido) e **entrega**
+    (toda `webhook_deliveries` pendente e vencida tenta um `POST`
+    assinado — mesmo esquema HMAC de `WebhookHandoffPort` — sucesso
+    vira `'delivered'`, falha incrementa `attempts` e reagenda com
+    backoff exponencial, `2^attempts` segundos capado em 5 min, calculado
+    **no Postgres** (`now() + (:segundos || ' seconds')::interval`, não
+    na JVM — mesma lição de clock-skew de `feature/pipeline-buffer-scheduler-real`),
+    virando `'dead'` (DLQ) ao esgotar `MAX_ATTEMPTS` (5).
+  - Testado com Testcontainers + WireMock (`WebhookDeliveryJobTest`,
+    em `bailey-app` — não em `bailey-adapters`, que não tem
+    Flyway/Testcontainers como dependência de teste; as migrações
+    reais vivem em `bailey-app/resources`) — descoberto só ao tentar
+    rodar o teste no módulo "errado" e ver o Flyway não achar
+    `classpath:db/migration`.
+  - `SchedulerConfiguration` ganha a `RecurringTask` `webhook_delivery`
+    (`FixedDelay` de 10s — mais espaçado que o polling de 1s do
+    `Scheduler`, que serve ao debounce). **Bug real encontrado rodando
+    de verdade** (não só nos testes unitários do job, que chamam
+    `job.run()` direto): passar a `RecurringTask` só para
+    `Scheduler.create(dataSource, tasks...)` registra a task para
+    *resolução* quando uma execução dela aparecer, mas **não agenda
+    nenhuma execução** — precisa de `.startTasks(...)` no
+    `SchedulerBuilder` pra ganhar a primeira execução automática (e
+    não pode estar nos dois lugares ao mesmo tempo — `Duplicate key`
+    no `TaskResolver`). `WebhookDeliveryEndToEndTest` (novo, Testcontainers
+    + WireMock + Spring context completo) prova o Scheduler real
+    entregando um evento publicado via `EventPublisher`, não só o job
+    chamado direto — foi esse teste que expôs o bug acima.
+  - Com isso, a seção 13 do M3 (entrega de eventos de integração) está
+    completa de ponta a ponta: outbox já escrevia desde M1; agora
+    alguém de fato entrega.
 
 ---
 

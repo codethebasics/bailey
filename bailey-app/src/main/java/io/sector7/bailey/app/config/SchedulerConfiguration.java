@@ -1,9 +1,13 @@
 package io.sector7.bailey.app.config;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.kagkarlsson.scheduler.Scheduler;
 import com.github.kagkarlsson.scheduler.SchedulerClient;
 import com.github.kagkarlsson.scheduler.task.helper.OneTimeTask;
+import com.github.kagkarlsson.scheduler.task.helper.RecurringTask;
 import com.github.kagkarlsson.scheduler.task.helper.Tasks;
+import com.github.kagkarlsson.scheduler.task.schedule.FixedDelay;
+import io.sector7.bailey.adapters.events.webhook.WebhookDeliveryJob;
 import io.sector7.bailey.adapters.scheduler.dbscheduler.DbSchedulerJobScheduler;
 import io.sector7.bailey.app.channel.ChannelPortRegistry;
 import io.sector7.bailey.app.scheduler.ProcessBufferedTurnHandler;
@@ -15,8 +19,11 @@ import io.sector7.bailey.core.port.JobScheduler;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.web.client.RestClient;
 
 import javax.sql.DataSource;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.Map;
 
@@ -26,6 +33,14 @@ import java.util.Map;
  * {@code process_buffered_turn} agendado por {@link Buffer}, substituindo
  * o {@code SchedulerClient} write-only usado isoladamente desde
  * feature/adapter-job-scheduler (Scheduler ja implementa SchedulerClient).
+ * Tambem registra {@code webhook_delivery} (feature/adapter-webhook-delivery),
+ * uma RecurringTask que roda {@link WebhookDeliveryJob} a cada 10s - nao
+ * depende de nenhum agendamento externo (a diferenca de
+ * {@code process_buffered_turn}, que so e agendado quando o Buffer decide).
+ * Precisa de {@code .startTasks(...)} no builder para ganhar sua primeira
+ * execucao de verdade - passar a RecurringTask so para {@code Scheduler.create(...)}
+ * registra a task para resolucao, mas nao agenda nada (confirmado rodando
+ * de verdade: sem {@code startTasks}, nunca disparava).
  *
  * <p>Condicional a {@code spring.flyway.enabled=true}: so faz sentido
  * fazer polling contra a tabela {@code scheduled_tasks} quando ela existe
@@ -67,10 +82,39 @@ public class SchedulerConfiguration {
                 .execute((taskInstance, executionContext) -> handler.handle(taskInstance.getData()));
     }
 
+    /**
+     * feature/adapter-webhook-delivery: fan-out de outbox_events pendentes
+     * para webhook_deliveries + entrega assinada com retentativas. Intervalo
+     * proprio (10s, via FixedDelay na propria RecurringTask) - mais espacado
+     * que o polling do Scheduler (1s, usado pelo debounce) porque entrega de
+     * webhook nao tem a mesma exigencia de latencia do buffer de mensagens.
+     */
+    @Bean
+    public WebhookDeliveryJob webhookDeliveryJob(JdbcClient jdbcClient, RestClient restClient,
+                                                   ObjectMapper objectMapper, Clock clock) {
+        return new WebhookDeliveryJob(jdbcClient, restClient, objectMapper, clock);
+    }
+
+    @Bean
+    public RecurringTask<Void> webhookDeliveryTask(WebhookDeliveryJob webhookDeliveryJob) {
+        return Tasks.recurring("webhook_delivery", FixedDelay.of(Duration.ofSeconds(10)))
+                .execute((taskInstance, executionContext) -> webhookDeliveryJob.run());
+    }
+
     @Bean(initMethod = "start", destroyMethod = "stop")
-    public Scheduler scheduler(DataSource dataSource, OneTimeTask<Map> processBufferedTurnTask) {
+    public Scheduler scheduler(DataSource dataSource, OneTimeTask<Map> processBufferedTurnTask,
+                                RecurringTask<Void> webhookDeliveryTask) {
+        // webhookDeliveryTask so em startTasks(), nao tambem em create(...) - passar
+        // a mesma task nos dois gera "Duplicate key" no TaskResolver (startTasks ja
+        // registra a task para resolucao, alem de agendar a primeira execucao).
         return Scheduler.create(dataSource, processBufferedTurnTask)
                 .pollingInterval(Duration.ofSeconds(1))
+                // RecurringTask so ganha sua primeira execucao automaticamente se passada
+                // aqui (OnStartup) - passar so para Scheduler.create(...) registra a task
+                // para ser resolvida quando uma execucao dela aparecer, mas nao agenda
+                // nenhuma execucao nova; confirmado rodando de verdade (webhook_delivery
+                // nunca disparava sem isso, apesar de registrada).
+                .startTasks(webhookDeliveryTask)
                 .build();
     }
 
