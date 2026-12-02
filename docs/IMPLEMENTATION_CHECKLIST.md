@@ -201,7 +201,7 @@ pipeline primeiro (testável com fakes), adapter real depois.
 - [x] Teste de ponta a ponta de um fluxo de FAQ completo via webhook do
       WhatsApp (Testcontainers, `LlmPort` fake ou `-Plive` manual) —
       `feature/e2e-m2-whatsapp`
-- [ ] Revisar `AGENTS.md`/`ARCHITECTURE.md`: marcar M2 como entregue,
+- [x] Revisar `AGENTS.md`/`ARCHITECTURE.md`: marcar M2 como entregue,
       abrir decisões em aberto relevantes como ADR
 - [ ] Criar a tag `m2-whatsapp` (ver "Tags de entrega" abaixo)
 

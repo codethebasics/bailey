@@ -76,10 +76,10 @@ Java 25, Spring Boot 4.x, Spring AI 2.x (somente em `atendente-adapters`), Sprin
 - Datas: `Instant` em UTC no banco e no domínio; fuso do bot só na camada de políticas, com `Clock` injetado.
 - Decisões de arquitetura relevantes viram ADR em `docs/adr/NNNN-titulo.md`.
 
-## Roadmap (estado atual: M1 entregue — tag `m1-cerebro`; M2 ainda não iniciado)
+## Roadmap (estado atual: M1 e M2 entregues — tags `m1-cerebro`, `m2-whatsapp`; M3 ainda não iniciado)
 
 - **M1 Cérebro** (entregue): core, canal `http` síncrono, 1 provedor de LLM, memória, base de conhecimento (pgvector, modo estrito), API keys, logs.
-- **M2 WhatsApp**: Cloud API + Evolution, debounce, áudio/imagem, janela de 24 h.
+- **M2 WhatsApp** (entregue): adapters Cloud API e Evolution, buffer/debounce real (Scheduler do db-scheduler), áudio/imagem (STT/Vision), janela de 24 h e templates.
 - **M3 Humano e eventos**: estados, transbordo (webhook, whatsapp-notify, Chatwoot), horário, outbox/webhooks, modo callback.
 - **M4 Ações**: `http-tool`, ferramentas nativas, confirmação, fallback de LLM.
 - **M5 Operação**: administração da base, métricas, retenção/LGPD, alertas, compose de produção.
