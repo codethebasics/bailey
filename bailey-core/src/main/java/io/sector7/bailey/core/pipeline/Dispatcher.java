@@ -67,6 +67,8 @@ public final class Dispatcher {
             OutboundReply reply = new OutboundReply(conversation.id(), request.messages(), handoff, emitted);
 
             store.recordIdempotentReply(request.botId(), request.source(), request.messageId(), reply);
+            // corta o que findPendingInboundMessages considera pendente - feature/pipeline-buffer-scheduler-real.
+            store.markOutboundSent(conversation.id());
             events.publish(emitted);
 
             return reply;

@@ -9,12 +9,15 @@ import org.springframework.context.annotation.Bean;
  * implementa ChannelPort, um unico bean basta: o Spring injeta o mesmo
  * objeto tanto no List<ChannelPort> do controller quanto no teste (por
  * tipo concreto, para inspecionar send()).
+ *
+ * <p>Publica para ser importada tambem por ProcessBufferedTurnEndToEndTest
+ * (pacote io.sector7.bailey.app.scheduler).
  */
 @TestConfiguration
-class TestChannelStubConfiguration {
+public class TestChannelStubConfiguration {
 
     @Bean
-    RecordingChannelPort recordingChannelPort() {
+    public RecordingChannelPort recordingChannelPort() {
         return new RecordingChannelPort();
     }
 }

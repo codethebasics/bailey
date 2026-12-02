@@ -59,6 +59,12 @@ management:
 # Configuracao do unico bot desta instancia (M1). Carregar varios bots da
 # tabela `bots` e M5 - ver docs/IMPLEMENTATION_CHECKLIST.md.
 bailey:
+  pipeline:
+    # Debounce do Buffer (ARCHITECTURE.md secao 6.2 - padrao de 4 a 8s;
+    # feature/pipeline-buffer-scheduler-real) - so tem efeito quando o
+    # Scheduler real esta composto (SchedulerConfiguration, exige
+    # spring.flyway.enabled=true).
+    debounce-window: PT6S
   bot:
     id: exemplo
     system-prompt: |

@@ -232,6 +232,54 @@ class HandleInboundMessageTest {
     }
 
     @Test
+    void handleBufferedMessagesConcatenatesPendingMessagesIntoOneTurn() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+        knowledge.withChunks(List.of(new KnowledgeChunk("doc-1", "Atendemos sabado das 8h as 12h.", 0.9, java.util.Map.of())));
+        llm.willReturn(new LlmResponse(List.of(new ReplyPart.Text("Atendemos sim!")), List.of(), 0.9, null));
+
+        List<InboundMessage> pending = List.of(message("msg-1", "oi"), message("msg-2", "tudo bem?"));
+
+        OutboundReply reply = handler.handleBufferedMessages(conversation, pending, baseConfig().build());
+
+        assertThat(reply.messages()).containsExactly(new ReplyPart.Text("Atendemos sim!"));
+        assertThat(lastUserMessage()).isEqualTo("oi\ntudo bem?");
+    }
+
+    @Test
+    void handleBufferedMessagesResolvesAudioAndImageMessagesBeforeConcatenating() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+        knowledge.withChunks(List.of(new KnowledgeChunk("doc-1", "info", 0.9, java.util.Map.of())));
+        llm.willReturn(new LlmResponse(List.of(new ReplyPart.Text("Recebido!")), List.of(), 0.9, null));
+        speechToText.willReturn(new Transcription("quero agendar", "pt"));
+        MediaRef audioRef = new MediaRef(URI.create("https://cdn.example.com/a.ogg"), null, "audio/ogg", 4, null);
+        InboundMessage audio = new InboundMessage("msg-audio-1", botId, source, contactRef, null,
+                MessageType.AUDIO, null, audioRef, Instant.parse("2026-11-30T12:00:00Z"), java.util.Map.of());
+
+        List<InboundMessage> pending = List.of(message("msg-1", "oi"), audio);
+
+        handler.handleBufferedMessages(conversation, pending, baseConfig().build());
+
+        assertThat(lastUserMessage()).isEqualTo("oi\nquero agendar");
+    }
+
+    private String lastUserMessage() {
+        List<io.sector7.bailey.core.port.LlmMessage> messages = llm.requests().get(llm.requests().size() - 1).messages();
+        return messages.get(messages.size() - 1).content();
+    }
+
+    @Test
+    void handleBufferedMessagesRejectsAnEmptyList() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+
+        assertThat(org.assertj.core.api.Assertions.catchThrowable(
+                        () -> handler.handleBufferedMessages(conversation, List.of(), baseConfig().build())))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void anAudioMessageIsTranscribedBeforePoliciesAndTheAgentSeeTheText() {
         speechToText.willReturn(new Transcription("quero falar com atendente", "pt"));
         MediaRef audioRef = new MediaRef(URI.create("https://cdn.example.com/a.ogg"), null, "audio/ogg", 4, null);

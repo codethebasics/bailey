@@ -28,8 +28,13 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * <p>parseWebhook espera um JSON simples e proprio deste duble (nao e
  * formato de nenhum provedor real): {"id","externalId","phone","name",
  * "text","timestampEpoch"}.
+ *
+ * <p>Publica para ser reaproveitado tambem por
+ * ProcessBufferedTurnEndToEndTest (pacote io.sector7.bailey.app.scheduler) -
+ * mesmo duble, mesmo papel, so testando um caminho diferente do pipeline
+ * (debounce assincrono em vez de dispatch imediato).
  */
-final class RecordingChannelPort implements ChannelPort {
+public final class RecordingChannelPort implements ChannelPort {
 
     static final String KIND = "fake-push";
 
@@ -37,17 +42,17 @@ final class RecordingChannelPort implements ChannelPort {
     private final ObjectMapper objectMapper = new ObjectMapper();
     private boolean verifyResult = true;
 
-    record SendCall(ContactRef to, List<ReplyPart> parts, SendContext ctx) {}
+    public record SendCall(ContactRef to, List<ReplyPart> parts, SendContext ctx) {}
 
-    void verifyWebhookWillReturn(boolean result) {
+    public void verifyWebhookWillReturn(boolean result) {
         this.verifyResult = result;
     }
 
-    List<SendCall> sendCalls() {
+    public List<SendCall> sendCalls() {
         return List.copyOf(sendCalls);
     }
 
-    void reset() {
+    public void reset() {
         sendCalls.clear();
         verifyResult = true;
     }

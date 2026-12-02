@@ -181,7 +181,7 @@ pipeline primeiro (testável com fakes), adapter real depois.
 - [x] Configuração de credenciais do WhatsApp Cloud API (token, phone
       number id, verify token) via `application.yml`/env —
       `feature/channel-config-whatsappcloud`
-- [ ] Debounce de verdade: `Scheduler` real do db-scheduler (polling +
+- [x] Debounce de verdade: `Scheduler` real do db-scheduler (polling +
       handler registrado) + metodo de leitura das mensagens pendentes da
       conversa no `ConversationStore` (so existe `appendMessage`, escrita)
       + handler que monta o turno combinado e chama
@@ -1334,6 +1334,101 @@ código sem depender da sessão de chat que o gerou.
   `application.yml`/`docker-compose.yml` de teste continuam com
   `enabled` ausente (= `false` por default) — nenhum teste de contexto
   completo precisa de credenciais fake do WhatsApp.
+
+### `feature/pipeline-buffer-scheduler-real` (M2)
+
+- **Motivo:** `Buffer` (desde `feature/pipeline-buffer`) só sabia *agendar*
+  o job `process_buffered_turn` via `JobScheduler` — ninguém processava
+  esse job de verdade. `ChannelWebhookController` usava
+  `bufferingEnabled=false` por decisão deliberada (ver Histórico de
+  `feature/channel-webhook-endpoint`), então o debounce nunca agrupava
+  mensagens, só processava uma a uma.
+- **Resolve (várias peças novas, todas necessárias para fechar o ciclo):**
+  - `ConversationStore` ganhou três métodos: `findPendingInboundMessages`
+    (mensagens inbound desde a última resposta), `markOutboundSent`
+    (corta o que fica pendente), `findSourceRef` (de qual canal veio a
+    conversa — `findOrCreateConversation` já recebia `SourceRef` mas
+    descartava o parâmetro). `Dispatcher.dispatch()` chama
+    `markOutboundSent` depois de persistir qualquer resposta.
+  - `PostgresConversationStore` implementa os três sobre
+    `V6__conversations_source_and_outbound_tracking.sql` (colunas novas
+    em `conversations`: `source_kind`, `channel_account_id`,
+    `last_outbound_at`).
+  - `HandleInboundMessage.handleBufferedMessages(conversation, pending, config)`
+    (novo, core): monta o turno combinado a partir das mensagens
+    pendentes, resolvendo mídia de novo (áudio/imagem) — a mensagem
+    persistida pelo `Ingest` é a original, sem o texto resolvido em
+    memória da primeira passada por `handle()`, que nunca é
+    repersistido.
+  - `ProcessBufferedTurnHandler` (novo, `bailey-app`): o handler de
+    verdade do job — lê o payload, busca mensagens pendentes, chama
+    `handleBufferedMessages`, resolve o `ChannelPort` certo via
+    `ChannelPortRegistry` (extraído de dentro de
+    `ChannelWebhookController` para ser compartilhado) e despacha via
+    `ChannelPort.send()`.
+  - `SchedulerConfiguration` (novo, `bailey-app`): compõe um
+    `com.github.kagkarlsson.scheduler.Scheduler` de verdade (ele mesmo
+    implementa `SchedulerClient`, reaproveitado por
+    `DbSchedulerJobScheduler`) com a task `process_buffered_turn`
+    registrada (`Tasks.oneTime(...)`), com `pollingInterval(1s)`.
+    `ChannelWebhookController` passa a usar `bufferingEnabled=true`.
+  - `bailey.pipeline.debounce-window` (nova property, default `PT6S` —
+    ARCHITECTURE.md seção 6.2) injetada via `@Value` direto em
+    `PipelineConfiguration` (não criei uma classe `@ConfigurationProperties`
+    só para um valor — não se justificava).
+- **Ciclo de dependência real entre beans (não entre classes do core):**
+  `handleInboundMessage` precisa de `buffer` → `jobScheduler` →
+  `scheduler` → `processBufferedTurnTask` → `processBufferedTurnHandler`,
+  que por sua vez precisa de volta de `handleInboundMessage` (para
+  chamar `handleBufferedMessages` quando o job dispara). `@Lazy` não
+  resolve — `HandleInboundMessage` é `final`, CGLIB não gera
+  subclasse-proxy para ela. Quebrado com `ObjectProvider<HandleInboundMessage>`
+  em `ProcessBufferedTurnHandler` em vez do bean direto — resolvido só
+  no primeiro uso real, nunca durante a criação dos beans.
+- **`SchedulerConfiguration` é condicional a `spring.flyway.enabled=true`:**
+  só faz sentido fazer polling contra `scheduled_tasks` quando ela
+  existe de verdade (migrada pelo Flyway). `BaileyApplicationTests`
+  (H2, Flyway desligado) ficaria sem conseguir iniciar o `Scheduler` -
+  `HandleInboundMessage` recebe `@Nullable Buffer`, resultado: contextos
+  sem Flyway simplesmente não têm debounce (ninguém ali chama
+  `handle(..., bufferingEnabled=true)` de qualquer forma).
+- **Descoberta real, só visível rodando contra um Postgres de verdade
+  (a mais cara desta sessão até agora): `markOutboundSent(ConversationId, Instant at)`**
+  — a primeira versão aceitava um `Instant` vindo da aplicação e
+  comparava com `created_at` das mensagens (gerado pelo Postgres via
+  `now()`). Um teste que inseria uma mensagem, marcava
+  `markOutboundSent(Instant.now())` e inseria outra mensagem logo depois
+  falhava **de forma consistente e repetível** (não era timing/sleep
+  insuficiente — uma hipótese inicial errada que só mascarou o
+  problema). Investigado via query direta: `last_outbound_at` estava
+  sendo gravado **19 segundos depois** dos `created_at` das duas
+  mensagens, mesmo todas as operações acontecendo em menos de 1 segundo
+  de parede. Causa: desvio de relógio entre o host (JVM, onde
+  `Instant.now()` é lido) e o container do Postgres (onde `now()` é
+  calculado) — comum em Docker Desktop/WSL2 no Windows depois de o host
+  ficar suspenso/hibernado, até o NTP da VM resincronizar. **Fix
+  correto:** `ConversationStore.markOutboundSent` perdeu o parâmetro
+  `Instant` — `PostgresConversationStore` usa `now()` do próprio
+  Postgres (mesma fonte de tempo de `created_at`, sem comparar relógios
+  diferentes); os fakes em memória nunca dependeram do parâmetro de
+  verdade (usam ordem/índice de inserção, não timestamp).
+- **Teste:** `ProcessBufferedTurnEndToEndTest` (novo) prova o fluxo
+  completo contra Postgres real via Testcontainers: duas mensagens
+  rápidas sem decisão determinística de Políticas não geram resposta
+  imediata; depois da janela de debounce (`PT1S` neste teste) e do
+  Scheduler real processar o job, exatamente uma resposta combinada é
+  despachada via `ChannelPort.send()` — `ChannelWebhookControllerTest`
+  precisou trocar sua mensagem de teste para uma com palavra-chave de
+  transbordo (decisão determinística, despachada na hora), já que
+  `bufferingEnabled=true` manda qualquer mensagem neutra para o buffer
+  assíncrono.
+- **Limitação conhecida, não resolvida aqui (documentada para quem for
+  usar áudio/imagem com buffer real):** `MediaRef.downloadAuthorization()`
+  não é persistido na tabela `messages` — só `media_url`/`media_mime_type`.
+  Uma mensagem de áudio/imagem que peça autenticação para download (ex.:
+  WhatsApp) e caia no buffer perde essa informação ao ser relida por
+  `findPendingInboundMessages`, impedindo `SpeechToTextPort`/`VisionPort`
+  de baixar o conteúdo depois do debounce.
 
 ---
 

@@ -10,6 +10,7 @@ import io.sector7.bailey.core.domain.ConversationId;
 import io.sector7.bailey.core.domain.ConversationState;
 import io.sector7.bailey.core.domain.InboundMessage;
 import io.sector7.bailey.core.domain.MediaRef;
+import io.sector7.bailey.core.domain.MessageType;
 import io.sector7.bailey.core.domain.OutboundReply;
 import io.sector7.bailey.core.domain.SourceRef;
 import io.sector7.bailey.core.port.ConversationStore;
@@ -17,8 +18,12 @@ import io.sector7.bailey.core.port.OptimisticLockException;
 import org.slf4j.MDC;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
+import java.net.URI;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -117,14 +122,16 @@ public final class PostgresConversationStore implements ConversationStore {
     @Override
     public Conversation findOrCreateConversation(BotId botId, Contact contact, SourceRef source) {
         jdbcClient.sql("""
-                        INSERT INTO conversations (id, bot_id, contact_id, state)
-                        VALUES (:id, :botId, :contactId, :state)
+                        INSERT INTO conversations (id, bot_id, contact_id, state, source_kind, channel_account_id)
+                        VALUES (:id, :botId, :contactId, :state, :sourceKind, :channelAccountId)
                         ON CONFLICT (bot_id, contact_id) DO NOTHING
                         """)
                 .param("id", UUID.randomUUID())
                 .param("botId", botId.value())
                 .param("contactId", contact.id().value())
                 .param("state", ConversationState.BOT_ACTIVE.name())
+                .param("sourceKind", source.kind())
+                .param("channelAccountId", source.channelAccountId())
                 .update();
 
         Conversation conversation = jdbcClient.sql("""
@@ -192,6 +199,81 @@ public final class PostgresConversationStore implements ConversationStore {
                 .param("externalId", message.id())
                 .param("traceId", traceId)
                 .update();
+    }
+
+    @Override
+    public List<InboundMessage> findPendingInboundMessages(ConversationId conversationId) {
+        return jdbcClient.sql("""
+                        SELECT m.type, m.content, m.media_url, m.media_mime_type, m.external_id, m.created_at,
+                               c.bot_id, c.source_kind, c.channel_account_id,
+                               ct.external_id AS contact_external_id, ct.phone AS contact_phone, ct.name AS contact_name
+                        FROM messages m
+                        JOIN conversations c ON c.id = m.conversation_id
+                        JOIN contacts ct ON ct.id = c.contact_id
+                        WHERE m.conversation_id = :conversationId
+                          AND m.direction = 'inbound'
+                          AND m.created_at > COALESCE(c.last_outbound_at, '-infinity'::timestamptz)
+                        ORDER BY m.created_at ASC
+                        """)
+                .param("conversationId", conversationId.value())
+                .query((rs, rowNum) -> mapPendingMessage(rs, conversationId))
+                .list();
+    }
+
+    /**
+     * {@code now()} do proprio Postgres, nunca um Instant vindo da
+     * aplicacao: created_at das mensagens (comparado em
+     * findPendingInboundMessages) tambem vem de {@code now()} do banco
+     * via DEFAULT - confirmado rodando de verdade que misturar as duas
+     * fontes de tempo (relogio da JVM vs. relogio do container Postgres)
+     * e sujeito a skew real entre host e container (Docker
+     * Desktop/WSL2 depois de hibernacao chegou a ter ~19s de diferenca
+     * nesta maquina), tornando o corte de mensagens pendentes incorreto.
+     */
+    @Override
+    public void markOutboundSent(ConversationId conversationId) {
+        jdbcClient.sql("UPDATE conversations SET last_outbound_at = now() WHERE id = :id")
+                .param("id", conversationId.value())
+                .update();
+    }
+
+    @Override
+    public Optional<SourceRef> findSourceRef(ConversationId conversationId) {
+        return jdbcClient.sql("SELECT source_kind, channel_account_id FROM conversations WHERE id = :id")
+                .param("id", conversationId.value())
+                .query((rs, rowNum) -> new SourceRef(rs.getString("source_kind"), rs.getString("channel_account_id"), null))
+                .optional();
+    }
+
+    /**
+     * media.downloadAuthorization() nunca volta preenchido aqui - so o
+     * media_url/media_mime_type sao persistidos (nao ha coluna para o
+     * header de autorizacao). Mensagem AUDIO/IMAGE que passa por aqui com
+     * uma URL que exigia token (ex.: WhatsApp) nao pode mais ser baixada
+     * pelo SpeechToTextPort/VisionPort depois do debounce - o handler do
+     * job (feature/pipeline-buffer-scheduler-real) resolve o texto de
+     * cada mensagem pendente *antes* de persistir seria mais correto, mas
+     * esta' fora do escopo deste metodo; ver Historico do checklist.
+     */
+    private static InboundMessage mapPendingMessage(ResultSet rs, ConversationId conversationId) throws SQLException {
+        String mediaUrl = rs.getString("media_url");
+        String mediaMimeType = rs.getString("media_mime_type");
+        MediaRef media = mediaUrl == null ? null
+                : new MediaRef(URI.create(mediaUrl), null, mediaMimeType, null, null);
+        SourceRef source = new SourceRef(rs.getString("source_kind"), rs.getString("channel_account_id"), null);
+        ContactRef contact = new ContactRef(
+                rs.getString("contact_external_id"), rs.getString("contact_phone"), rs.getString("contact_name"));
+        return new InboundMessage(
+                rs.getString("external_id"),
+                new BotId(rs.getString("bot_id")),
+                source,
+                contact,
+                conversationId.value().toString(),
+                MessageType.valueOf(rs.getString("type")),
+                rs.getString("content"),
+                media,
+                rs.getTimestamp("created_at").toInstant(),
+                Map.of());
     }
 
     private static Contact mapContact(ResultSet rs, int rowNum) throws SQLException {

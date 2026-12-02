@@ -10,6 +10,7 @@ import io.sector7.bailey.core.domain.InboundMessage;
 import io.sector7.bailey.core.domain.OutboundReply;
 import io.sector7.bailey.core.domain.SourceRef;
 
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -38,4 +39,29 @@ public interface ConversationStore {
     Conversation save(Conversation conversation);
 
     void appendMessage(ConversationId conversationId, InboundMessage message, String traceId);
+
+    /**
+     * Mensagens inbound ainda nao respondidas (desde a ultima chamada a
+     * {@link #markOutboundSent}, ou desde o inicio da conversa se nunca
+     * houve resposta) - usado pelo handler do job de debounce
+     * (feature/pipeline-buffer-scheduler-real) para montar o turno
+     * combinado, em ordem cronologica.
+     */
+    List<InboundMessage> findPendingInboundMessages(ConversationId conversationId);
+
+    /**
+     * Marca que uma resposta foi despachada para o contato - corta o que
+     * {@link #findPendingInboundMessages} considera pendente a partir
+     * daqui. Sem parametro de instante de proposito: comparar um
+     * {@code Instant} gerado pela aplicacao com {@code created_at} das
+     * mensagens (gerado pelo banco) e arriscado sob qualquer desvio de
+     * relogio entre app e banco (confirmado rodando de verdade: um skew
+     * de ~19s entre host e container Docker tornava o corte
+     * incorreto) - cada implementacao usa sua propria nocao de "agora"
+     * de forma consistente com quem grava as mensagens.
+     */
+    void markOutboundSent(ConversationId conversationId);
+
+    /** De qual canal/conta veio a mensagem que criou esta conversa (feature/pipeline-buffer-scheduler-real: para saber qual ChannelPort usar ao despachar um turno combinado). */
+    Optional<SourceRef> findSourceRef(ConversationId conversationId);
 }
