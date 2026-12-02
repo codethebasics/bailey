@@ -1,6 +1,7 @@
 package io.sector7.bailey.app.config;
 
 import io.sector7.bailey.core.pipeline.Agent;
+import io.sector7.bailey.core.pipeline.Buffer;
 import io.sector7.bailey.core.pipeline.Dispatcher;
 import io.sector7.bailey.core.pipeline.Guardrails;
 import io.sector7.bailey.core.pipeline.HandleInboundMessage;
@@ -15,10 +16,13 @@ import io.sector7.bailey.core.port.LlmPort;
 import io.sector7.bailey.core.port.SpeechToTextPort;
 import io.sector7.bailey.core.port.TransactionRunner;
 import io.sector7.bailey.core.port.VisionPort;
+import org.jspecify.annotations.Nullable;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import java.time.Clock;
+import java.time.Duration;
 
 /**
  * Instancia os servicos do core (sem anotacao Spring neles) a partir dos
@@ -65,16 +69,20 @@ public class PipelineConfiguration {
     }
 
     /**
-     * buffer/debounceWindow ficam null de proposito (feature/channel-webhook-endpoint):
-     * o Scheduler real (polling + handler que le o lote e chama
-     * processBufferedTurn) ainda nao existe - ver
-     * docs/IMPLEMENTATION_CHECKLIST.md. media (STT/Vision) ja e real, pois
-     * ja ha um canal de verdade (WhatsApp) que manda audio/imagem.
+     * buffer e {@code @Nullable} (SchedulerConfiguration so compoe esse
+     * bean quando spring.flyway.enabled=true - feature/pipeline-buffer-scheduler-real):
+     * contextos sem uma tabela scheduled_tasks de verdade (ex.:
+     * BaileyApplicationTests, H2 sem Flyway) ficam sem debounce, mas o
+     * resto do pipeline continua funcionando (so quem chama
+     * handle(..., bufferingEnabled=true) sem Buffer composto teria
+     * problema, e nenhum teste nessa situacao faz isso).
      */
     @Bean
     public HandleInboundMessage handleInboundMessage(Ingest ingest, Policies policies, Agent agent,
                                                        Guardrails guardrails, Dispatcher dispatcher, Clock clock,
-                                                       MediaProcessing mediaProcessing) {
-        return new HandleInboundMessage(ingest, policies, agent, guardrails, dispatcher, clock, null, null, mediaProcessing);
+                                                       MediaProcessing mediaProcessing, @Nullable Buffer buffer,
+                                                       @Value("${bailey.pipeline.debounce-window:PT6S}") Duration debounceWindow) {
+        return new HandleInboundMessage(ingest, policies, agent, guardrails, dispatcher, clock,
+                buffer, buffer == null ? null : debounceWindow, mediaProcessing);
     }
 }

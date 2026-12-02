@@ -6,6 +6,7 @@ import io.sector7.bailey.core.domain.DomainEvent;
 import io.sector7.bailey.core.domain.HandoffDecision;
 import io.sector7.bailey.core.domain.HandoffReason;
 import io.sector7.bailey.core.domain.InboundMessage;
+import io.sector7.bailey.core.domain.MessageType;
 import io.sector7.bailey.core.domain.OutboundReply;
 import io.sector7.bailey.core.domain.ReplyPart;
 import io.sector7.bailey.core.port.LlmMessage;
@@ -20,6 +21,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * Orquestra o pipeline completo (ARCHITECTURE.md secao 6): Ingest -> Policies
@@ -144,6 +146,40 @@ public final class HandleInboundMessage {
         Objects.requireNonNull(combinedMessage, "combinedMessage");
         Objects.requireNonNull(config, "config");
         return runAgent(combinedMessage, conversation, config, 0);
+    }
+
+    /**
+     * Monta o turno combinado a partir das mensagens pendentes
+     * (ConversationStore#findPendingInboundMessages) e chama
+     * {@link #processBufferedTurn} - feature/pipeline-buffer-scheduler-real.
+     * Resolve midia (AUDIO/IMAGE) de cada mensagem de novo: a mensagem
+     * persistida (Ingest) e a original, sem texto resolvido - essa
+     * resolucao so existia em memoria na primeira passada por
+     * {@link #handle}, nunca foi repersistida.
+     */
+    public OutboundReply handleBufferedMessages(Conversation conversation, List<InboundMessage> pendingMessages, BotConfig config) {
+        Objects.requireNonNull(conversation, "conversation");
+        Objects.requireNonNull(pendingMessages, "pendingMessages");
+        Objects.requireNonNull(config, "config");
+        if (pendingMessages.isEmpty()) {
+            throw new IllegalArgumentException("pendingMessages nao pode ser vazio");
+        }
+
+        String combinedText = pendingMessages.stream()
+                .map(this::resolveText)
+                .filter(text -> text != null && !text.isBlank())
+                .collect(Collectors.joining("\n"));
+
+        InboundMessage last = pendingMessages.get(pendingMessages.size() - 1);
+        InboundMessage combinedMessage = new InboundMessage(last.id(), last.botId(), last.source(), last.contact(),
+                last.conversationRef(), MessageType.TEXT, combinedText, null, last.timestamp(), last.metadata());
+
+        return processBufferedTurn(conversation, combinedMessage, config);
+    }
+
+    private @Nullable String resolveText(InboundMessage message) {
+        InboundMessage resolved = media == null ? message : media.resolveText(message);
+        return resolved.text();
     }
 
     private OutboundReply runAgent(InboundMessage message, Conversation conversation, BotConfig config, int retryCount) {

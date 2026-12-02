@@ -1,5 +1,6 @@
 package io.sector7.bailey.app.web;
 
+import io.sector7.bailey.app.channel.ChannelPortRegistry;
 import io.sector7.bailey.core.domain.InboundMessage;
 import io.sector7.bailey.core.domain.OutboundReply;
 import io.sector7.bailey.core.pipeline.BotConfig;
@@ -15,11 +16,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.List;
-import java.util.Map;
 import java.util.Objects;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 
 /**
  * POST /channels/{kind}/{accountId}/webhook (ARCHITECTURE.md secao 9 e 6):
@@ -31,31 +28,30 @@ import java.util.stream.Collectors;
  * <p>Autenticacao e por assinatura do provedor ({@link ChannelPort#verifyWebhook}),
  * nao API key - ver SecurityConfiguration (/channels/** e permitAll).
  *
- * <p>Escopo atual: {@code bufferingEnabled=false} - cada mensagem e
- * processada e despachada na hora, sem agrupar lote. O debounce de verdade
- * (Scheduler real com polling + handler que le o lote e chama
- * {@code HandleInboundMessage.processBufferedTurn}) e trabalho futuro
- * (ver docs/IMPLEMENTATION_CHECKLIST.md) - decisao deliberada para nao
- * perder mensagens em silencio enquanto esse handler nao existir.
+ * <p>{@code bufferingEnabled=true} (feature/pipeline-buffer-scheduler-real):
+ * quando Politicas decide esperar o debounce, a resposta sai depois, pelo
+ * handler do job {@code process_buffered_turn}
+ * (io.sector7.bailey.app.scheduler.ProcessBufferedTurnHandler) - nao por
+ * aqui. Aqui so despacha quando {@code handle()} retorna algo na hora
+ * (decisoes deterministicas de Politicas).
  */
 @RestController
 @RequestMapping("/channels/{kind}/{accountId}/webhook")
 public class ChannelWebhookController {
 
-    private final Map<String, ChannelPort> channelPortsByKind;
+    private final ChannelPortRegistry channelPorts;
     private final HandleInboundMessage handleInboundMessage;
     private final BotConfig botConfig;
 
-    public ChannelWebhookController(List<ChannelPort> channelPorts, HandleInboundMessage handleInboundMessage, BotConfig botConfig) {
-        Objects.requireNonNull(channelPorts, "channelPorts");
-        this.channelPortsByKind = channelPorts.stream().collect(Collectors.toMap(ChannelPort::kind, Function.identity()));
+    public ChannelWebhookController(ChannelPortRegistry channelPorts, HandleInboundMessage handleInboundMessage, BotConfig botConfig) {
+        this.channelPorts = Objects.requireNonNull(channelPorts, "channelPorts");
         this.handleInboundMessage = Objects.requireNonNull(handleInboundMessage, "handleInboundMessage");
         this.botConfig = Objects.requireNonNull(botConfig, "botConfig");
     }
 
     @PostMapping
     public ResponseEntity<Void> receive(@PathVariable String kind, @PathVariable String accountId, HttpServletRequest request) {
-        ChannelPort channelPort = channelPortsByKind.get(kind);
+        ChannelPort channelPort = channelPorts.find(kind).orElse(null);
         if (channelPort == null) {
             return ResponseEntity.notFound().build();
         }
@@ -67,7 +63,7 @@ public class ChannelWebhookController {
 
         String traceId = ServletRawRequests.traceIdOf(request);
         for (InboundMessage message : channelPort.parseWebhook(rawRequest)) {
-            handleInboundMessage.handle(message, traceId, botConfig, false)
+            handleInboundMessage.handle(message, traceId, botConfig, true)
                     .ifPresent(reply -> dispatch(channelPort, message, reply));
         }
 

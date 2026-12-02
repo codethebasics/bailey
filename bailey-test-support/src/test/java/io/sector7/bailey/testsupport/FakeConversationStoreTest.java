@@ -131,4 +131,50 @@ class FakeConversationStoreTest {
 
         assertThat(store.messagesOf(conversation.id())).containsExactly(message);
     }
+
+    @Test
+    void findSourceRefReturnsTheSourceOfTheFirstFindOrCreateConversationCall() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        store.findOrCreateConversation(botId, contact, source);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, new SourceRef("evolution", null, null));
+
+        assertThat(store.findSourceRef(conversation.id())).contains(source);
+    }
+
+    @Test
+    void findSourceRefIsEmptyWhenUnknown() {
+        assertThat(store.findSourceRef(io.sector7.bailey.core.domain.ConversationId.newId())).isEmpty();
+    }
+
+    @Test
+    void findPendingInboundMessagesReturnsEverythingBeforeTheFirstMarkOutboundSent() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+        InboundMessage first = message(conversation, "msg-1", "oi");
+        InboundMessage second = message(conversation, "msg-2", "tudo bem?");
+        store.appendMessage(conversation.id(), first, "trace-1");
+        store.appendMessage(conversation.id(), second, "trace-2");
+
+        assertThat(store.findPendingInboundMessages(conversation.id())).containsExactly(first, second);
+    }
+
+    @Test
+    void markOutboundSentCutsOffMessagesReceivedBeforeIt() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+        InboundMessage first = message(conversation, "msg-1", "oi");
+        store.appendMessage(conversation.id(), first, "trace-1");
+
+        store.markOutboundSent(conversation.id());
+
+        InboundMessage second = message(conversation, "msg-2", "tudo bem?");
+        store.appendMessage(conversation.id(), second, "trace-2");
+
+        assertThat(store.findPendingInboundMessages(conversation.id())).containsExactly(second);
+    }
+
+    private InboundMessage message(Conversation conversation, String id, String text) {
+        return new InboundMessage(id, conversation.botId(), source, contactRef, null,
+                MessageType.TEXT, text, null, Instant.parse("2026-11-29T12:00:00Z"), Map.of());
+    }
 }

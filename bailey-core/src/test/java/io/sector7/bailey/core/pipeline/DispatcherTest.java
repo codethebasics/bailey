@@ -130,4 +130,16 @@ class DispatcherTest {
         assertThat(events.publishedEvents()).allSatisfy(
                 e -> assertThat(e.occurredAt()).isEqualTo(Instant.parse("2026-11-30T12:00:00Z")));
     }
+
+    @Test
+    void dispatchMarksOutboundSentSoPendingInboundMessagesAreCutOffAfterThisPoint() {
+        Conversation conversation = newConversation();
+        store.appendMessage(conversation.id(), new io.sector7.bailey.core.domain.InboundMessage(
+                "msg-before", botId, source, contactRef, null, io.sector7.bailey.core.domain.MessageType.TEXT,
+                "oi", null, Instant.parse("2026-11-30T11:00:00Z"), Map.of()), "trace-1");
+
+        dispatcher.dispatch(baseRequest(conversation).build());
+
+        assertThat(store.findPendingInboundMessages(conversation.id())).isEmpty();
+    }
 }

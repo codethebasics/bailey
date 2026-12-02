@@ -33,6 +33,8 @@ final class InMemoryConversationStore implements ConversationStore {
     private final Map<String, ConversationId> conversationIdByContact = new HashMap<>();
     private final Map<ConversationId, Conversation> conversations = new HashMap<>();
     private final Map<ConversationId, List<InboundMessage>> messagesByConversation = new HashMap<>();
+    private final Map<ConversationId, SourceRef> sourceRefByConversation = new HashMap<>();
+    private final Map<ConversationId, Integer> consumedCountByConversation = new HashMap<>();
 
     @Override
     public Optional<OutboundReply> findIdempotentReply(BotId botId, SourceRef source, String messageId) {
@@ -73,6 +75,7 @@ final class InMemoryConversationStore implements ConversationStore {
     public Conversation findOrCreateConversation(BotId botId, Contact contact, SourceRef source) {
         String key = botId.value() + "|" + contact.id().value();
         ConversationId id = conversationIdByContact.computeIfAbsent(key, ignored -> ConversationId.newId());
+        sourceRefByConversation.putIfAbsent(id, source);
         return conversations.computeIfAbsent(id, newId ->
                 new Conversation(newId, botId, contact.id(), ConversationState.BOT_ACTIVE, 0L, null, null));
     }
@@ -99,6 +102,24 @@ final class InMemoryConversationStore implements ConversationStore {
     @Override
     public void appendMessage(ConversationId conversationId, InboundMessage message, String traceId) {
         messagesByConversation.computeIfAbsent(conversationId, ignored -> new ArrayList<>()).add(message);
+    }
+
+    @Override
+    public List<InboundMessage> findPendingInboundMessages(ConversationId conversationId) {
+        List<InboundMessage> all = messagesByConversation.getOrDefault(conversationId, List.of());
+        int consumed = consumedCountByConversation.getOrDefault(conversationId, 0);
+        return consumed >= all.size() ? List.of() : List.copyOf(all.subList(consumed, all.size()));
+    }
+
+    @Override
+    public void markOutboundSent(ConversationId conversationId) {
+        consumedCountByConversation.put(
+                conversationId, messagesByConversation.getOrDefault(conversationId, List.of()).size());
+    }
+
+    @Override
+    public Optional<SourceRef> findSourceRef(ConversationId conversationId) {
+        return Optional.ofNullable(sourceRefByConversation.get(conversationId));
     }
 
     List<InboundMessage> messagesOf(ConversationId conversationId) {

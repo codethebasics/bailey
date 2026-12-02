@@ -49,6 +49,7 @@ class PostgresConversationStoreTest {
             org.testcontainers.utility.DockerImageName.parse("pgvector/pgvector:pg17").asCompatibleSubstituteFor("postgres"));
 
     private ConversationStore store;
+    private JdbcClient jdbcClient;
 
     private final BotId botId = new BotId("clinica-sorriso");
     private final SourceRef source = new SourceRef("http", null, "n8n-exec-1");
@@ -64,7 +65,7 @@ class PostgresConversationStoreTest {
 
         DriverManagerDataSource dataSource = new DriverManagerDataSource(
                 postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
-        JdbcClient jdbcClient = JdbcClient.create(dataSource);
+        jdbcClient = JdbcClient.create(dataSource);
         store = new PostgresConversationStore(jdbcClient, new ObjectMapper());
 
         jdbcClient.sql("INSERT INTO bots (id, name) VALUES (:id, :name)")
@@ -149,8 +150,61 @@ class PostgresConversationStoreTest {
                 MessageType.TEXT, "oi", null, Instant.parse("2026-11-30T12:00:00Z"), Map.of());
 
         store.appendMessage(conversation.id(), message, "trace-1");
-        // sem metodo de leitura no contrato ainda (ver IMPLEMENTATION_CHECKLIST.md);
-        // a prova aqui e so que a escrita nao lanca (FK/NOT NULL satisfeitos).
+
+        assertThat(store.findPendingInboundMessages(conversation.id())).hasSize(1).first()
+                .satisfies(pending -> {
+                    assertThat(pending.id()).isEqualTo("msg-1");
+                    assertThat(pending.text()).isEqualTo("oi");
+                    assertThat(pending.contact().externalId()).isEqualTo(contactRef.externalId());
+                    assertThat(pending.source().kind()).isEqualTo(source.kind());
+                });
+    }
+
+    @Test
+    void findPendingInboundMessagesReturnsEverythingBeforeTheFirstMarkOutboundSent() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+        store.appendMessage(conversation.id(), new InboundMessage("msg-1", botId, source, contactRef, null,
+                MessageType.TEXT, "oi", null, Instant.parse("2026-11-30T12:00:00Z"), Map.of()), "trace-1");
+        store.appendMessage(conversation.id(), new InboundMessage("msg-2", botId, source, contactRef, null,
+                MessageType.TEXT, "tudo bem?", null, Instant.parse("2026-11-30T12:00:01Z"), Map.of()), "trace-2");
+
+        assertThat(store.findPendingInboundMessages(conversation.id()))
+                .extracting(InboundMessage::id).containsExactly("msg-1", "msg-2");
+    }
+
+    @Test
+    void markOutboundSentCutsOffMessagesReceivedBeforeIt() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+        store.appendMessage(conversation.id(), new InboundMessage("msg-1", botId, source, contactRef, null,
+                MessageType.TEXT, "oi", null, Instant.parse("2026-11-30T12:00:00Z"), Map.of()), "trace-1");
+
+        // last_outbound_at usa now() do proprio Postgres (PostgresConversationStore) -
+        // mesma fonte de tempo de created_at, sem risco de skew entre JVM e container.
+        store.markOutboundSent(conversation.id());
+
+        store.appendMessage(conversation.id(), new InboundMessage("msg-2", botId, source, contactRef, null,
+                MessageType.TEXT, "tudo bem?", null, Instant.parse("2026-11-30T12:00:01Z"), Map.of()), "trace-2");
+
+        assertThat(store.findPendingInboundMessages(conversation.id()))
+                .extracting(InboundMessage::id).containsExactly("msg-2");
+    }
+
+    @Test
+    void findSourceRefReturnsTheSourceOfTheFirstFindOrCreateConversationCall() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+
+        assertThat(store.findSourceRef(conversation.id())).hasValueSatisfying(found -> {
+            assertThat(found.kind()).isEqualTo(source.kind());
+            assertThat(found.channelAccountId()).isEqualTo(source.channelAccountId());
+        });
+    }
+
+    @Test
+    void findSourceRefIsEmptyWhenUnknown() {
+        assertThat(store.findSourceRef(io.sector7.bailey.core.domain.ConversationId.newId())).isEmpty();
     }
 
     @Test

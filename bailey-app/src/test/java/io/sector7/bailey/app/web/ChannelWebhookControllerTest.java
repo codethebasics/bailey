@@ -29,6 +29,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * ver EndToEndSyncMessageTest). Usa RecordingChannelPort (TestChannelStubConfiguration)
  * no lugar de um WhatsAppCloudChannelAdapter de verdade - ainda nao ha
  * credenciais compostas (feature/channel-config-whatsappcloud).
+ *
+ * <p>bufferingEnabled=true desde feature/pipeline-buffer-scheduler-real -
+ * a mensagem de teste usa uma palavra-chave de transbordo de proposito
+ * (decisao deterministica de Politicas, despachada na hora) para nao
+ * depender do Scheduler assincrono aqui; o debounce de verdade tem seu
+ * proprio teste dedicado (ProcessBufferedTurnEndToEndTest).
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
 @AutoConfigureMockMvc
@@ -36,7 +42,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Import({TestAiStubsConfiguration.class, TestChannelStubConfiguration.class})
 @TestPropertySource(properties = {
         "spring.flyway.enabled=true",
-        "bailey.bot.knowledge.strict=false"
+        "bailey.bot.knowledge.strict=false",
+        "bailey.bot.handoff-keywords[0]=atendente"
 })
 class ChannelWebhookControllerTest {
 
@@ -71,7 +78,7 @@ class ChannelWebhookControllerTest {
     @Test
     void aValidWebhookIsProcessedByTheRealPipelineAndTheReplyIsDispatchedBack() throws Exception {
         String body = """
-                {"id":"msg-webhook-1","externalId":"5561999990000","phone":"5561999990000","name":"Ana","text":"oi","timestampEpoch":1764590400}
+                {"id":"msg-webhook-1","externalId":"5561999990000","phone":"5561999990000","name":"Ana","text":"quero falar com atendente","timestampEpoch":1764590400}
                 """;
 
         mockMvc.perform(post("/channels/fake-push/fake-account/webhook")
@@ -83,7 +90,8 @@ class ChannelWebhookControllerTest {
         RecordingChannelPort.SendCall call = recordingChannelPort.sendCalls().get(0);
         assertThat(call.to().externalId()).isEqualTo("5561999990000");
         assertThat(call.parts()).hasSize(1);
-        assertThat(((io.sector7.bailey.core.domain.ReplyPart.Text) call.parts().get(0)).text()).isEqualTo("ok");
+        assertThat(((io.sector7.bailey.core.domain.ReplyPart.Text) call.parts().get(0)).text())
+                .isEqualTo("Vou te transferir para um atendente, só um momento.");
     }
 
     @Test
