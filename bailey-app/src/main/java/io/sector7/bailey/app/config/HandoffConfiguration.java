@@ -1,6 +1,7 @@
 package io.sector7.bailey.app.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.sector7.bailey.adapters.handoff.chatwoot.ChatwootHandoffPort;
 import io.sector7.bailey.adapters.handoff.logging.LoggingHandoffPort;
 import io.sector7.bailey.adapters.handoff.webhook.WebhookHandoffPort;
 import io.sector7.bailey.adapters.handoff.whatsappnotify.WhatsAppNotifyHandoffPort;
@@ -64,5 +65,18 @@ public class HandoffConfiguration {
                 "bailey.handoff.whatsapp-notify.channel-kind='" + config.channelKind()
                         + "' nao corresponde a nenhum ChannelPort habilitado"));
         return new WhatsAppNotifyHandoffPort(channelPort, config.attendantPhoneNumber());
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "bailey.handoff", name = "adapter", havingValue = "chatwoot")
+    public HandoffPort chatwootHandoffPort(HandoffProperties properties, RestClient restClient, ObjectMapper objectMapper) {
+        HandoffProperties.Chatwoot config = properties.chatwoot();
+        if (config == null || config.baseUrl() == null || config.accountId() == null
+                || config.apiAccessToken() == null || config.inboxId() == null) {
+            throw new IllegalStateException("bailey.handoff.adapter=chatwoot exige bailey.handoff.chatwoot.base-url, "
+                    + ".account-id, .api-access-token e .inbox-id");
+        }
+        return new ChatwootHandoffPort(
+                restClient, config.baseUrl(), config.accountId(), config.apiAccessToken(), config.inboxId(), objectMapper);
     }
 }
