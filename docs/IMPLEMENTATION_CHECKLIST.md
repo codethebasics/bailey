@@ -235,18 +235,27 @@ novos endpoints de API vão expor.
 adapter é `LoggingHandoffPort` (só loga). Esta seção substitui/complementa
 isso com entrega de fato, selecionável por configuração do bot.
 
-- [ ] Migração Flyway para tabela `handoffs` (referência externa do
-      transbordo — necessária para `forwardUserMessage` saber pra onde
-      rotear a próxima mensagem do usuário) — parte de
-      `feature/adapter-handoff-webhook`
-- [ ] `WebhookHandoffPort`: `open`/`forwardUserMessage` via `POST`
+- [x] `WebhookHandoffPort`: `open`/`forwardUserMessage` via `POST`
       assinado (HMAC, mesmo padrão de `X-Bailey-Signature` usado na
-      entrega de eventos da seção 13) para uma URL configurada no bot —
+      entrega de eventos da seção 13), configurado por propriedade de
+      instância (`bailey.handoff.adapter`/`bailey.handoff.webhook.*`,
+      mesmo padrão de seleção único-bean do `WhatsAppCloudChannelAdapter`
+      — M1: um bot por instância, ARCHITECTURE.md seção 14) —
       `feature/adapter-handoff-webhook`
 - [ ] `WhatsAppNotifyHandoffPort`: notifica um número humano via
       `ChannelPort` já existente (Cloud API/Evolution) — `feature/adapter-handoff-whatsapp-notify`
 - [ ] `ChatwootHandoffPort`: cria contato/conversa no Chatwoot via API
       real e encaminha as mensagens — `feature/adapter-handoff-chatwoot`
+- [ ] Rotear mensagens recebidas durante `HANDOFF_PENDING`/`HUMAN_ACTIVE`
+      para `HandoffPort.forwardUserMessage` em vez de só silenciar
+      (`Policies`/`HandleInboundMessage` hoje retornam `BlockSilently` e
+      não chamam nada — AGENTS.md regra 9 ainda vale para a *resposta*
+      do bot, mas a mensagem do usuário precisa chegar a quem assumiu).
+      Exige persistir o `HandoffTicket` por conversa (migração Flyway
+      para a tabela `handoffs`, ARCHITECTURE.md seção 15, e um novo
+      método em `ConversationStore`) — gap identificado ao desenhar
+      `feature/adapter-handoff-webhook`, não coberto por nenhum item
+      anterior — `feature/pipeline-forward-to-handoff`
 
 ## 13. M3 — Adapters: entrega de eventos (webhooks de integração)
 
@@ -1655,6 +1664,41 @@ código sem depender da sessão de chat que o gerou.
   endpoints de liberação/fechamento manual (seção 14), que finalmente
   liga `HandoffTimeout`/`ReleaseHandoff`/`CloseConversation` a
   infraestrutura de verdade.
+
+### `feature/adapter-handoff-webhook` (M3)
+
+- **Motivo:** primeiro adapter de entrega real de transbordo — hoje o
+  único `HandoffPort` é `LoggingHandoffPort` (só loga); sem entrega de
+  verdade, nenhum sistema externo (CRM, planilha, bot interno de
+  atendimento) sabe que um transbordo foi aberto.
+- **Resolve:** `WebhookHandoffPort` (novo, `bailey-adapters`, testado
+  com WireMock): `open`/`forwardUserMessage` via `POST` assinado
+  (`X-Bailey-Event-Id`/`X-Bailey-Timestamp`/`X-Bailey-Signature`, HMAC-SHA256
+  sobre `timestamp + "." + body` — mesmo esquema documentado para a
+  entrega de eventos de outbox na seção 10 do `ARCHITECTURE.md`, que
+  também teve o nome dos headers corrigido de `X-Atendente-*` para
+  `X-Bailey-*` nesta branch — resquício do nome antigo do projeto).
+  Falhas HTTP virem `TransientException` (5xx/timeout) ou
+  `PermanentException` (4xx) — primeiro uso real desses dois tipos,
+  que existiam como scaffold desde M1 sem nenhum lançador; já mapeados
+  por `ApiExceptionHandler`.
+  - `HandoffConfiguration` ganha seleção por propriedade
+    (`bailey.handoff.adapter=logging|webhook`, default `logging` —
+    mesmo padrão único-bean do `WhatsAppCloudChannelConfiguration`,
+    `HandoffConfigurationTest` novo); `webhook` exige
+    `bailey.handoff.webhook.url`/`.secret` (falha no startup se
+    ausentes, mesmo padrão de validação de configuração obrigatória
+    usado em outros adapters reais).
+  - **Deliberadamente não fez nesta branch**: não criou a tabela
+    `handoffs` nem mudou o pipeline para chamar `forwardUserMessage` de
+    verdade. Ao desenhar o payload de `open`, ficou claro que nada no
+    pipeline hoje chama `forwardUserMessage` (mensagens recebidas
+    durante `HANDOFF_PENDING`/`HUMAN_ACTIVE` só são silenciadas por
+    `Policies`/`HandleInboundMessage` — AGENTS.md regra 9 é sobre a
+    *resposta do bot*, não sobre rotear a mensagem do usuário pro
+    atendente) — gap que nenhum item anterior cobria. Virou um item novo
+    e explícito (`feature/pipeline-forward-to-handoff`, seção 12) em vez
+    de ser resolvido por acidente dentro deste.
 
 ---
 
