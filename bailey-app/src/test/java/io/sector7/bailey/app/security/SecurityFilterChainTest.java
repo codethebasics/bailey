@@ -1,5 +1,7 @@
 package io.sector7.bailey.app.security;
 
+import io.sector7.bailey.adapters.events.webhook.WebhookSubscription;
+import io.sector7.bailey.adapters.events.webhook.WebhookSubscriptionRepository;
 import io.sector7.bailey.app.TestAiStubsConfiguration;
 import io.sector7.bailey.core.domain.ContactRef;
 import io.sector7.bailey.core.domain.InboundMessage;
@@ -54,6 +56,9 @@ class SecurityFilterChainTest {
 
     @MockitoBean
     private HandleInboundMessage handleInboundMessage;
+
+    @MockitoBean
+    private WebhookSubscriptionRepository webhookSubscriptionRepository;
 
     @Test
     void allowsActuatorHealthWithoutAnApiKey() throws Exception {
@@ -113,5 +118,43 @@ class SecurityFilterChainTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}"))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    void rejectsWebhookSubscriptionWithoutAnAuthorizationHeader() throws Exception {
+        mockMvc.perform(post("/v1/webhooks/subscriptions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void rejectsWebhookSubscriptionWithoutTheEventsManageScope() throws Exception {
+        when(apiKeyRepository.findActiveByHash(anyString())).thenReturn(Optional.of(
+                new ApiKeyRecord("id-1", "chave-sem-escopo", List.of("messages:write"), List.of("exemplo"))));
+
+        mockMvc.perform(post("/v1/webhooks/subscriptions")
+                        .header("Authorization", "Bearer chave-sem-escopo")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"url": "https://x.com", "secret": "s", "event_types": ["kb.miss"]}
+                                """))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void acceptsAValidKeyWithTheEventsManageScope() throws Exception {
+        when(apiKeyRepository.findActiveByHash(anyString())).thenReturn(Optional.of(
+                new ApiKeyRecord("id-1", "chave-valida", List.of("events:manage"), List.of("exemplo"))));
+        when(webhookSubscriptionRepository.create(any(), anyString(), anyString(), any())).thenReturn(
+                new WebhookSubscription("sub-1", new BotId("exemplo"), "https://x.com", List.of("kb.miss")));
+
+        mockMvc.perform(post("/v1/webhooks/subscriptions")
+                        .header("Authorization", "Bearer chave-valida")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"url": "https://x.com", "secret": "s", "event_types": ["kb.miss"]}
+                                """))
+                .andExpect(status().isCreated());
     }
 }
