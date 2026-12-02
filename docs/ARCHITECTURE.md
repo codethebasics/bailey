@@ -664,7 +664,7 @@ Sem Lombok: `record`s cobrem os casos de dados imutáveis.
 | Marco | Entrega | Já atende | Status |
 |---|---|---|---|
 | **M1 — Cérebro** | core, pipeline sem buffer, canal `http` (modo `sync`), LLM (1 provedor), memória de conversa, KB com pgvector em modo estrito, API keys, logs | Jobs de resgate n8n (substituir nós de IA frágeis) e bots onde o cliente já tem o canal | **Entregue** (tag `m1-cerebro`) |
-| **M2 — WhatsApp** | adaptadores Cloud API e Evolution, buffer/debounce, áudio e imagem, janela de 24 h e templates | Bot de FAQ completo no WhatsApp, sem n8n | Em aberto |
+| **M2 — WhatsApp** | adaptadores Cloud API e Evolution, buffer/debounce real (Scheduler do db-scheduler), áudio e imagem (STT/Vision), janela de 24 h e templates | Bot de FAQ completo no WhatsApp, sem n8n | **Entregue** (tag `m2-whatsapp`) |
 | **M3 — Humano e eventos** | estados de conversa, handoff (webhook, whatsapp-notify, Chatwoot), horário de atendimento, outbox + webhooks de eventos, modo `callback` | Atendimento com transbordo e integração com CRM/planilha por eventos | Em aberto |
 | **M4 — Ações** | `http-tool`, ferramentas nativas, confirmação de ações sensíveis, segundo provedor de LLM com fallback | Agendamento, consulta de pedidos, qualificação de leads | Em aberto |
 | **M5 — Operação** | API de administração da KB, métricas, jobs de retenção/LGPD, alertas, compose de produção | Entrega profissional com manutenção mensal | Em aberto |
@@ -700,3 +700,20 @@ Registrar cada decisão como ADR em `docs/adr/` quando for tomada.
 4. Nó comunitário para n8n consumindo a Inbound API (pacote TypeScript separado, pós-M5).
 5. Suporte a mais de um idioma por bot.
 6. Usar ou não o Spring Modulith para publicação de eventos internos (hoje: outbox próprio).
+7. ~~Scheduler real do debounce sempre composto, ou só quando houver schema migrado?~~
+   **Decidido**: condicional a `spring.flyway.enabled=true` — ver
+   [ADR 0002](adr/0002-scheduler-real-condicional-ao-flyway.md).
+8. ~~Como `SpeechToTextPort`/`VisionPort` baixam mídia que exige autenticação,
+   sem conhecer o canal de origem?~~ **Decidido**: `MediaRef.downloadAuthorization`
+   genérico — ver [ADR 0003](adr/0003-media-ref-download-authorization-generico.md).
+9. Mídia da Evolution API sem base64 inline (instância sem
+   `webhook.base64=true`) hoje falha com `ValidationException` em vez de
+   ser resolvida — o caminho real exigiria um `POST` a
+   `/chat/getBase64FromMediaMessage/{instance}`, incompatível com
+   `MediaRef.url` (pensado para `GET` simples). Reabrir se isso vier a
+   bloquear um cliente real usando Evolution com áudio/imagem.
+10. `downloadAuthorization` (ADR 0003) não é persistido na tabela
+    `messages` — uma mensagem de mídia autenticada que caia no buffer
+    (debounce) perde essa informação ao ser relida por
+    `findPendingInboundMessages`. Sem solução ainda; reabrir se afetar um
+    caso real (áudio/imagem demorando para ser respondido no WhatsApp).
