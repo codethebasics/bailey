@@ -192,7 +192,7 @@ pipeline primeiro (testável com fakes), adapter real depois.
 
 ## 9. M2 — Adapters: canal Evolution
 
-- [ ] `EvolutionChannelAdapter`, mesmo contrato `ChannelPort` do
+- [x] `EvolutionChannelAdapter`, mesmo contrato `ChannelPort` do
       WhatsApp Cloud API (prova que a abstração de canal aguenta um
       segundo provedor sem mudar o core) — `feature/adapter-channel-evolution`
 
@@ -1429,6 +1429,54 @@ código sem depender da sessão de chat que o gerou.
   WhatsApp) e caia no buffer perde essa informação ao ser relida por
   `findPendingInboundMessages`, impedindo `SpeechToTextPort`/`VisionPort`
   de baixar o conteúdo depois do debounce.
+
+### `feature/adapter-channel-evolution` (M2)
+
+- **Motivo:** o checklist pede provar que `ChannelPort` aguenta um
+  segundo provedor sem mudar o core — até aqui só havia um canal real
+  (WhatsApp Cloud API).
+- **Resolve:** `EvolutionChannelAdapter` (novo, `bailey-adapters`) —
+  canal WhatsApp "pessoal" via Baileys (Evolution API, self-hosted),
+  contrato bem diferente do oficial, pesquisado contra fontes reais
+  antes de implementar (nunca inventado):
+  - `parseWebhook`: payload `{"event": "messages.upsert", "data":
+    {"key": {remoteJid, fromMe, id}, "pushName", "message": {...}}}`.
+    Ignora silenciosamente (`List.of()`, não erro) eventos que não são
+    `messages.upsert`, mensagens com `fromMe=true` (eco do próprio bot)
+    e mensagens de grupo (`remoteJid` terminando em `@g.us`) — nenhum
+    desses é "mensagem nova de um contato", mas também não é payload
+    malformado. Texto vem de `message.conversation` ou
+    `message.extendedTextMessage.text` (mensagem com reply/contexto).
+  - `verifyWebhook`: **não é HMAC do corpo** (diferente do WhatsApp
+    Cloud) — a Evolution autentica webhooks com um header estático
+    configurável (`apikey`, Bearer ou JWT, dependendo da instalação);
+    implementado o caso mais simples e documentado: comparação
+    timing-safe do header `apikey` contra o valor configurado.
+  - `send`: `POST {baseUrl}/message/sendText/{instance}`, header
+    `apikey`, corpo `{"number", "text"}` — só `ReplyPart.Text`.
+    `capabilities()` é `(false, false, false)` **permanentemente**, não
+    por escopo atual: Baileys não tem o conceito de template
+    aprovado/janela de 24h (exclusivo da API oficial do WhatsApp
+    Business) — diferente do WhatsApp Cloud, não há um item futuro de
+    "janela de 24h" para este canal.
+- **Limitação de design real, documentada em vez de contornada:**
+  mensagens de mídia (áudio/imagem) no protocolo Baileys chegam
+  **criptografadas** — a `url` do payload original exige `mediaKey`/
+  `fileEncSha256` para descriptografar, não é um GET simples como no
+  WhatsApp Cloud API. A Evolution só resolve isso sozinha quando a
+  instância está configurada com `webhook.base64=true` (manda os bytes
+  prontos em `message.base64`); sem essa configuração, o único caminho
+  é uma chamada **POST** (não GET) a
+  `/chat/getBase64FromMediaMessage/{instance}` — incompatível com
+  `MediaRef.url` (pensado para GET simples, usado por
+  `OpenAiSpeechToTextPort`/`AnthropicVisionPort`). Por isso: mídia sem
+  base64 inline lança `ValidationException` com uma mensagem clara, em
+  vez de criar um `MediaRef` que ninguém conseguiria resolver depois.
+- **Teste:** `EvolutionChannelAdapterTest`, mesmo padrão do
+  `WhatsAppCloudChannelAdapterTest` (WireMock para `send`, fixtures JSON
+  reais para `parseWebhook`) — prova inclusive os casos de payload
+  ignorado (evento errado, eco, grupo) e a rejeição de mídia sem base64
+  inline.
 
 ---
 
