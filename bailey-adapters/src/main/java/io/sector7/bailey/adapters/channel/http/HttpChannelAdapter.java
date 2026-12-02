@@ -69,7 +69,7 @@ public final class HttpChannelAdapter implements ChannelPort {
 
         MessageType type = parseMessageType(envelope.message().type());
         Instant timestamp = parseTimestamp(envelope.message().timestamp());
-        Map<String, Object> metadata = withReplyMode(envelope.metadata(), envelope.replyMode());
+        Map<String, Object> metadata = withReplyMode(envelope.metadata(), envelope.replyMode(), envelope.callbackUrl());
 
         InboundMessage message = new InboundMessage(
                 envelope.message().id(), botId, source, contact, null, type,
@@ -96,13 +96,18 @@ public final class HttpChannelAdapter implements ChannelPort {
     }
 
     /**
-     * reply_mode nao e um campo canonico de InboundMessage - entra na metadata
-     * (repassada sem interpretacao pelo core) para o controller decidir como
-     * responder (sync/callback/channel).
+     * reply_mode/callback_url nao sao campos canonicos de InboundMessage -
+     * entram na metadata (repassada sem interpretacao pelo core) para o
+     * controller decidir como responder (sync/callback/channel).
+     * callback_url so entra quando presente - ausente nao deve aparecer
+     * como uma chave com valor nulo na metadata.
      */
-    private static Map<String, Object> withReplyMode(Map<String, Object> metadata, String replyMode) {
+    private static Map<String, Object> withReplyMode(Map<String, Object> metadata, String replyMode, String callbackUrl) {
         Map<String, Object> merged = new java.util.LinkedHashMap<>(metadata == null ? Map.of() : metadata);
         merged.put("reply_mode", replyMode == null || replyMode.isBlank() ? "sync" : replyMode);
+        if (callbackUrl != null && !callbackUrl.isBlank()) {
+            merged.put("callback_url", callbackUrl);
+        }
         return merged;
     }
 

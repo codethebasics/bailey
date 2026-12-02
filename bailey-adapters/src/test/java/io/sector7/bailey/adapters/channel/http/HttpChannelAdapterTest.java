@@ -96,6 +96,41 @@ class HttpChannelAdapterTest {
     }
 
     @Test
+    void parseWebhookCarriesCallbackUrlIntoMetadataWhenPresent() {
+        String json = """
+                {
+                  "bot_id": "clinica-sorriso",
+                  "reply_mode": "callback",
+                  "callback_url": "https://n8n.cliente.com/webhook/bailey-callback",
+                  "contact": { "external_id": "5561999990000" },
+                  "message": { "id": "msg-1", "type": "text", "text": "oi", "timestamp": "2026-11-29T14:02:11Z" }
+                }
+                """;
+
+        List<InboundMessage> messages = adapter.parseWebhook(requestWithBody(json));
+
+        assertThat(messages.get(0).metadata())
+                .containsEntry("reply_mode", "callback")
+                .containsEntry("callback_url", "https://n8n.cliente.com/webhook/bailey-callback");
+    }
+
+    @Test
+    void parseWebhookDoesNotAddCallbackUrlToMetadataWhenAbsent() {
+        String json = """
+                {
+                  "bot_id": "clinica-sorriso",
+                  "reply_mode": "sync",
+                  "contact": { "external_id": "5561999990000" },
+                  "message": { "id": "msg-1", "type": "text", "text": "oi", "timestamp": "2026-11-29T14:02:11Z" }
+                }
+                """;
+
+        List<InboundMessage> messages = adapter.parseWebhook(requestWithBody(json));
+
+        assertThat(messages.get(0).metadata()).doesNotContainKey("callback_url");
+    }
+
+    @Test
     void parseWebhookThrowsValidationExceptionOnMalformedJson() {
         assertThatThrownBy(() -> adapter.parseWebhook(requestWithBody("isso nao e json")))
                 .isInstanceOf(ValidationException.class);

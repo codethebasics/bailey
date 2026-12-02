@@ -10,7 +10,9 @@ import io.sector7.bailey.core.pipeline.BotConfig;
 import io.sector7.bailey.core.pipeline.HandleInboundMessage;
 import io.sector7.bailey.core.port.ChannelPort;
 import io.sector7.bailey.core.port.RawRequest;
+import io.sector7.bailey.core.port.ValidationException;
 import jakarta.servlet.http.HttpServletRequest;
+import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -24,10 +26,11 @@ import java.util.Objects;
 import java.util.Optional;
 
 /**
- * POST /v1/messages (ARCHITECTURE.md secao 9). Escopo M1: so reply_mode
- * "sync" - "callback" e "channel" respondem 501, nao sao mal-interpretados
- * em silencio (callback depende de JobScheduler, channel de um ChannelPort
- * de push; nenhum dos dois existe em M1).
+ * POST /v1/messages (ARCHITECTURE.md secao 9). reply_mode "sync" responde
+ * no proprio POST; "callback" (feature/channel-brain-callback-mode) aceita
+ * na hora (202) e entrega a resposta depois via POST assinado pro
+ * callback_url (CallbackNotifier); "channel" continua 501 - nao ha
+ * ChannelPort de push associado a uma chamada do modo cerebro.
  */
 @RestController
 @RequestMapping("/v1/messages")
@@ -36,11 +39,21 @@ public class MessagesController {
     private final ChannelPort httpChannelPort;
     private final HandleInboundMessage handleInboundMessage;
     private final BotConfig botConfig;
+    private final @Nullable CallbackNotifier callbackNotifier;
 
-    public MessagesController(ChannelPort httpChannelPort, HandleInboundMessage handleInboundMessage, BotConfig botConfig) {
+    /**
+     * @param callbackNotifier {@code @Nullable}: so composto (ChannelConfiguration)
+     *                         quando bailey.channel.callback.secret esta configurado -
+     *                         sem segredo, nao ha como assinar a entrega de verdade,
+     *                         entao reply_mode=callback responde 501 em vez de assinar
+     *                         com um segredo vazio.
+     */
+    public MessagesController(ChannelPort httpChannelPort, HandleInboundMessage handleInboundMessage,
+                               BotConfig botConfig, @Nullable CallbackNotifier callbackNotifier) {
         this.httpChannelPort = Objects.requireNonNull(httpChannelPort, "httpChannelPort");
         this.handleInboundMessage = Objects.requireNonNull(handleInboundMessage, "handleInboundMessage");
         this.botConfig = Objects.requireNonNull(botConfig, "botConfig");
+        this.callbackNotifier = callbackNotifier;
     }
 
     @PostMapping
@@ -49,19 +62,39 @@ public class MessagesController {
 
         InboundMessage message = httpChannelPort.parseWebhook(rawRequest).get(0);
         String replyMode = String.valueOf(message.metadata().getOrDefault("reply_mode", "sync"));
+        String traceId = ServletRawRequests.traceIdOf(request);
+
+        if ("callback".equals(replyMode)) {
+            return acceptForCallback(message, traceId);
+        }
 
         if (!"sync".equals(replyMode)) {
             return ResponseEntity.status(HttpStatus.NOT_IMPLEMENTED)
-                    .body(Map.of("detail", "reply_mode '" + replyMode + "' ainda nao implementado (so 'sync' no marco M1)"));
+                    .body(Map.of("detail", "reply_mode '" + replyMode + "' ainda nao implementado (so 'sync'/'callback' por enquanto)"));
         }
 
-        String traceId = ServletRawRequests.traceIdOf(request);
         Optional<OutboundReply> reply = handleInboundMessage.handle(message, traceId, botConfig);
 
         return ResponseEntity.ok(toResponseBody(reply));
     }
 
-    private static Map<String, Object> toResponseBody(Optional<OutboundReply> reply) {
+    private ResponseEntity<Map<String, Object>> acceptForCallback(InboundMessage message, String traceId) {
+        if (callbackNotifier == null) {
+            return ResponseEntity.status(HttpStatus.NOT_IMPLEMENTED)
+                    .body(Map.of("detail", "reply_mode 'callback' nao esta configurado nesta instancia "
+                            + "(bailey.channel.callback.secret ausente)"));
+        }
+
+        Object rawCallbackUrl = message.metadata().get("callback_url");
+        if (rawCallbackUrl == null || String.valueOf(rawCallbackUrl).isBlank()) {
+            throw new ValidationException("reply_mode 'callback' exige o campo callback_url");
+        }
+
+        callbackNotifier.deliverAsync(String.valueOf(rawCallbackUrl), message, traceId, botConfig, handleInboundMessage);
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(Map.of("status", "accepted"));
+    }
+
+    static Map<String, Object> toResponseBody(Optional<OutboundReply> reply) {
         Map<String, Object> body = new LinkedHashMap<>();
         if (reply.isEmpty()) {
             body.put("conversation_id", null);

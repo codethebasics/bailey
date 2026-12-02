@@ -22,17 +22,23 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -55,12 +61,21 @@ class MessagesControllerTest {
     @MockitoBean
     private BotConfig botConfig;
 
+    @MockitoBean
+    private CallbackNotifier callbackNotifier;
+
     private final BotId botId = new BotId("clinica-sorriso");
     private final SourceRef source = new SourceRef("http", null, null);
 
     private InboundMessage messageWithReplyMode(String replyMode) {
         return new InboundMessage("msg-1", botId, source, new ContactRef("5561999990000", null, "Ana"), null,
                 MessageType.TEXT, "oi", null, Instant.parse("2026-11-30T12:00:00Z"), Map.of("reply_mode", replyMode));
+    }
+
+    private InboundMessage messageWithReplyModeAndCallbackUrl(String replyMode, String callbackUrl) {
+        return new InboundMessage("msg-1", botId, source, new ContactRef("5561999990000", null, "Ana"), null,
+                MessageType.TEXT, "oi", null, Instant.parse("2026-11-30T12:00:00Z"),
+                Map.of("reply_mode", replyMode, "callback_url", callbackUrl));
     }
 
     @Test
@@ -112,12 +127,62 @@ class MessagesControllerTest {
 
     @Test
     void nonSyncReplyModeReturnsNotImplemented() throws Exception {
-        when(httpChannelPort.parseWebhook(any())).thenReturn(List.of(messageWithReplyMode("callback")));
+        // "channel" (push direto por um ChannelPort fora de uma chamada do modo
+        // cerebro) continua sem suporte; "callback" ganhou implementacao real em
+        // feature/channel-brain-callback-mode - ver os testes dedicados abaixo.
+        when(httpChannelPort.parseWebhook(any())).thenReturn(List.of(messageWithReplyMode("channel")));
 
         mockMvc.perform(post("/v1/messages")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}"))
                 .andExpect(status().isNotImplemented());
+    }
+
+    @Test
+    void callbackReplyModeAcceptsImmediatelyAndDelegatesToCallbackNotifier() throws Exception {
+        InboundMessage message = messageWithReplyModeAndCallbackUrl("callback", "https://n8n.cliente.com/webhook/bailey-callback");
+        when(httpChannelPort.parseWebhook(any())).thenReturn(List.of(message));
+
+        mockMvc.perform(post("/v1/messages")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.status").value("accepted"));
+
+        verify(callbackNotifier).deliverAsync(
+                eq("https://n8n.cliente.com/webhook/bailey-callback"), eq(message), anyString(), eq(botConfig), eq(handleInboundMessage));
+    }
+
+    @Test
+    void callbackReplyModeWithoutCallbackUrlReturnsBadRequestProblemDetail() throws Exception {
+        when(httpChannelPort.parseWebhook(any())).thenReturn(List.of(messageWithReplyMode("callback")));
+
+        mockMvc.perform(post("/v1/messages")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.detail").value("reply_mode 'callback' exige o campo callback_url"));
+    }
+
+    @Test
+    void callbackReplyModeReturnsNotImplementedWhenNoCallbackNotifierIsConfigured() {
+        // instancia a parte, sem o contexto Spring da classe (CallbackNotifier
+        // sempre teria um @MockitoBean nao-nulo via mockMvc) - exercita o caminho
+        // real de producao sem bailey.channel.callback.secret configurado.
+        ChannelPort channelPort = mock(ChannelPort.class);
+        HandleInboundMessage handler = mock(HandleInboundMessage.class);
+        BotConfig config = mock(BotConfig.class);
+        when(channelPort.parseWebhook(any())).thenReturn(
+                List.of(messageWithReplyModeAndCallbackUrl("callback", "https://n8n.cliente.com/webhook/bailey-callback")));
+
+        MessagesController controller = new MessagesController(channelPort, handler, config, null);
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setContent("{}".getBytes(StandardCharsets.UTF_8));
+
+        ResponseEntity<Map<String, Object>> response = controller.receive(request);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(501);
     }
 
     @Test
