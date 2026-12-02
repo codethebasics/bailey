@@ -94,6 +94,13 @@ class ConversationTest {
     }
 
     @Test
+    void handoffPendingNeverResponds() {
+        Conversation pending = newConversation(ConversationState.HANDOFF_PENDING);
+
+        assertThat(pending.state().botMayRespond()).isFalse();
+    }
+
+    @Test
     void rejectsNullRequiredFields() {
         assertThatThrownBy(() -> new Conversation(null, botId, contactId, ConversationState.BOT_ACTIVE, 0L, null, null))
                 .isInstanceOf(NullPointerException.class);

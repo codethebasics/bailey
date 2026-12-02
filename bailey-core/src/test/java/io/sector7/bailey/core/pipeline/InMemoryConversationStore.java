@@ -11,6 +11,7 @@ import io.sector7.bailey.core.domain.InboundMessage;
 import io.sector7.bailey.core.domain.OutboundReply;
 import io.sector7.bailey.core.domain.SourceRef;
 import io.sector7.bailey.core.port.ConversationStore;
+import io.sector7.bailey.core.port.HandoffTicket;
 import io.sector7.bailey.core.port.OptimisticLockException;
 
 import java.util.ArrayList;
@@ -35,6 +36,7 @@ final class InMemoryConversationStore implements ConversationStore {
     private final Map<ConversationId, List<InboundMessage>> messagesByConversation = new HashMap<>();
     private final Map<ConversationId, SourceRef> sourceRefByConversation = new HashMap<>();
     private final Map<ConversationId, Integer> consumedCountByConversation = new HashMap<>();
+    private final Map<ConversationId, HandoffTicket> handoffTicketByConversation = new HashMap<>();
 
     @Override
     public Optional<OutboundReply> findIdempotentReply(BotId botId, SourceRef source, String messageId) {
@@ -120,6 +122,16 @@ final class InMemoryConversationStore implements ConversationStore {
     @Override
     public Optional<SourceRef> findSourceRef(ConversationId conversationId) {
         return Optional.ofNullable(sourceRefByConversation.get(conversationId));
+    }
+
+    @Override
+    public void saveHandoffTicket(ConversationId conversationId, HandoffTicket ticket) {
+        handoffTicketByConversation.put(conversationId, ticket);
+    }
+
+    @Override
+    public Optional<HandoffTicket> findHandoffTicket(ConversationId conversationId) {
+        return Optional.ofNullable(handoffTicketByConversation.get(conversationId));
     }
 
     List<InboundMessage> messagesOf(ConversationId conversationId) {

@@ -7,12 +7,15 @@ import io.sector7.bailey.core.port.HandoffPort;
 import io.sector7.bailey.core.port.HandoffTicket;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 final class InMemoryHandoffPort implements HandoffPort {
 
     private final List<HandoffTicket> opened = new ArrayList<>();
+    private final Map<HandoffTicket, List<InboundMessage>> forwarded = new HashMap<>();
 
     @Override
     public HandoffTicket open(ConversationSnapshot conversation, HandoffDecision decision) {
@@ -24,10 +27,14 @@ final class InMemoryHandoffPort implements HandoffPort {
 
     @Override
     public void forwardUserMessage(HandoffTicket ticket, InboundMessage message) {
-        // nao exercitado pelo Dispatcher; sem necessidade neste teste
+        forwarded.computeIfAbsent(ticket, ignored -> new ArrayList<>()).add(message);
     }
 
     List<HandoffTicket> openedTickets() {
         return List.copyOf(opened);
+    }
+
+    List<InboundMessage> forwardedMessages(HandoffTicket ticket) {
+        return List.copyOf(forwarded.getOrDefault(ticket, List.of()));
     }
 }

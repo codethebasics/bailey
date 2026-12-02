@@ -64,4 +64,17 @@ public interface ConversationStore {
 
     /** De qual canal/conta veio a mensagem que criou esta conversa (feature/pipeline-buffer-scheduler-real: para saber qual ChannelPort usar ao despachar um turno combinado). */
     Optional<SourceRef> findSourceRef(ConversationId conversationId);
+
+    /**
+     * Guarda o {@link HandoffTicket} aberto para esta conversa - sobrescreve
+     * qualquer ticket anterior (uma conversa so tem um transbordo ativo por
+     * vez). Usado por {@link ConversationStore} para {@link #findHandoffTicket}
+     * saber pra onde {@code HandoffPort.forwardUserMessage} deve rotear
+     * mensagens recebidas durante HANDOFF_PENDING/HUMAN_ACTIVE -
+     * feature/pipeline-forward-to-handoff.
+     */
+    void saveHandoffTicket(ConversationId conversationId, HandoffTicket ticket);
+
+    /** Ticket do transbordo ativo desta conversa, se algum foi aberto. */
+    Optional<HandoffTicket> findHandoffTicket(ConversationId conversationId);
 }

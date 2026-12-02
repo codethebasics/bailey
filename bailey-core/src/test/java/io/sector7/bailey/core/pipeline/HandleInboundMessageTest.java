@@ -102,6 +102,46 @@ class HandleInboundMessageTest {
     }
 
     @Test
+    void handoffPendingBlocksSilentlyAndDoesNotCallTheAgent() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+        store.save(conversation.withState(ConversationState.HANDOFF_PENDING));
+
+        Optional<OutboundReply> result = handler.handle(message("msg-1", "oi"), "trace-1", baseConfig().build());
+
+        assertThat(result).isEmpty();
+        assertThat(llm.callCount()).isZero();
+    }
+
+    @Test
+    void humanActiveForwardsTheMessageToTheOpenHandoffTicketInsteadOfResponding() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+        Conversation pending = store.save(conversation.withState(ConversationState.HANDOFF_PENDING));
+        store.save(pending.withState(ConversationState.HUMAN_ACTIVE));
+        io.sector7.bailey.core.port.HandoffTicket ticket =
+                new io.sector7.bailey.core.port.HandoffTicket("ticket-1", botId, conversation.id(), "vendas");
+        store.saveHandoffTicket(conversation.id(), ticket);
+
+        InboundMessage message = message("msg-1", "ainda estou aqui");
+        Optional<OutboundReply> result = handler.handle(message, "trace-1", baseConfig().build());
+
+        assertThat(result).isEmpty();
+        assertThat(handoffPort.forwardedMessages(ticket)).containsExactly(message);
+    }
+
+    @Test
+    void handoffPendingWithoutAnOpenTicketDoesNotThrow() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+        store.save(conversation.withState(ConversationState.HANDOFF_PENDING));
+
+        Optional<OutboundReply> result = handler.handle(message("msg-1", "oi"), "trace-1", baseConfig().build());
+
+        assertThat(result).isEmpty();
+    }
+
+    @Test
     void offHoursNoticeDispatchesCannedMessageWithoutCallingTheAgent() {
         var closedAllDay = new io.sector7.bailey.core.domain.BusinessHours(
                 ZoneOffset.UTC, java.util.Map.of(), OffHoursBehavior.ANSWER_AND_NOTIFY, "Voltamos as 8h.");

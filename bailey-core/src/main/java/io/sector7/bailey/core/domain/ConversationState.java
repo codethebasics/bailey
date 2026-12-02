@@ -42,8 +42,16 @@ public enum ConversationState {
         return allowedNextStates().contains(next);
     }
 
-    /** Em HUMAN_ACTIVE o bot nunca responde (AGENTS.md regra 9). */
+    /**
+     * Em HUMAN_ACTIVE o bot nunca responde (AGENTS.md regra 9). Em
+     * HANDOFF_PENDING tambem nao - um atendente ainda nao assumiu, mas o
+     * pedido de transbordo ja foi feito; o bot continuar respondendo
+     * normalmente conflitaria com isso (o usuario pediu um humano, nao
+     * mais conversa com o bot). Mensagens recebidas nesses dois estados
+     * sao roteadas para quem assumiu o transbordo em vez de respondidas -
+     * feature/pipeline-forward-to-handoff.
+     */
     public boolean botMayRespond() {
-        return this != HUMAN_ACTIVE;
+        return this == BOT_ACTIVE || this == CLOSED;
     }
 }

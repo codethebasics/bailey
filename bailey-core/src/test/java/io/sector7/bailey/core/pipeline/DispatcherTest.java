@@ -8,9 +8,12 @@ import io.sector7.bailey.core.domain.ConversationState;
 import io.sector7.bailey.core.domain.DomainEvent;
 import io.sector7.bailey.core.domain.HandoffDecision;
 import io.sector7.bailey.core.domain.HandoffReason;
+import io.sector7.bailey.core.domain.InboundMessage;
+import io.sector7.bailey.core.domain.MessageType;
 import io.sector7.bailey.core.domain.OutboundReply;
 import io.sector7.bailey.core.domain.ReplyPart;
 import io.sector7.bailey.core.domain.SourceRef;
+import io.sector7.bailey.core.port.HandoffTicket;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
@@ -87,6 +90,42 @@ class DispatcherTest {
                 c -> assertThat(c.state()).isEqualTo(ConversationState.HANDOFF_PENDING));
         assertThat(handoffPort.openedTickets()).hasSize(1);
         assertThat(handoffPort.openedTickets().get(0).department()).isEqualTo("vendas");
+    }
+
+    @Test
+    void dispatchWithHandoffPersistsTheTicketForLaterForwarding() {
+        Conversation conversation = newConversation();
+        HandoffDecision handoff = new HandoffDecision(HandoffReason.USER_REQUEST, "pediu atendente", "vendas");
+
+        dispatcher.dispatch(baseRequest(conversation).handoff(handoff).build());
+
+        HandoffTicket openedTicket = handoffPort.openedTickets().get(0);
+        assertThat(store.findHandoffTicket(conversation.id())).contains(openedTicket);
+    }
+
+    @Test
+    void forwardToHandoffDelegatesToHandoffPortWhenATicketExists() {
+        Conversation conversation = newConversation();
+        HandoffDecision handoff = new HandoffDecision(HandoffReason.USER_REQUEST, "pediu atendente", null);
+        dispatcher.dispatch(baseRequest(conversation).handoff(handoff).build());
+        HandoffTicket ticket = handoffPort.openedTickets().get(0);
+        InboundMessage message = new InboundMessage("msg-2", botId, source, contactRef, null,
+                MessageType.TEXT, "ainda aqui", null, clock.instant(), Map.of());
+
+        dispatcher.forwardToHandoff(store.findConversationById(conversation.id()).orElseThrow(), message);
+
+        assertThat(handoffPort.forwardedMessages(ticket)).containsExactly(message);
+    }
+
+    @Test
+    void forwardToHandoffIsANoOpWhenNoTicketWasEverOpened() {
+        Conversation conversation = newConversation();
+        InboundMessage message = new InboundMessage("msg-1", botId, source, contactRef, null,
+                MessageType.TEXT, "oi", null, clock.instant(), Map.of());
+
+        dispatcher.forwardToHandoff(conversation, message);
+
+        assertThat(handoffPort.openedTickets()).isEmpty();
     }
 
     @Test

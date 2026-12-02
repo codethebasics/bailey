@@ -11,6 +11,7 @@ import io.sector7.bailey.core.domain.InboundMessage;
 import io.sector7.bailey.core.domain.OutboundReply;
 import io.sector7.bailey.core.domain.SourceRef;
 import io.sector7.bailey.core.port.ConversationStore;
+import io.sector7.bailey.core.port.HandoffTicket;
 import io.sector7.bailey.core.port.OptimisticLockException;
 
 import java.util.ArrayList;
@@ -30,6 +31,7 @@ public class FakeConversationStore implements ConversationStore {
     private final Map<ConversationId, List<InboundMessage>> messagesByConversation = new ConcurrentHashMap<>();
     private final Map<ConversationId, SourceRef> sourceRefByConversation = new ConcurrentHashMap<>();
     private final Map<ConversationId, Integer> consumedCountByConversation = new ConcurrentHashMap<>();
+    private final Map<ConversationId, HandoffTicket> handoffTicketByConversation = new ConcurrentHashMap<>();
 
     @Override
     public Optional<OutboundReply> findIdempotentReply(BotId botId, SourceRef source, String messageId) {
@@ -115,6 +117,16 @@ public class FakeConversationStore implements ConversationStore {
     @Override
     public Optional<SourceRef> findSourceRef(ConversationId conversationId) {
         return Optional.ofNullable(sourceRefByConversation.get(conversationId));
+    }
+
+    @Override
+    public void saveHandoffTicket(ConversationId conversationId, HandoffTicket ticket) {
+        handoffTicketByConversation.put(conversationId, ticket);
+    }
+
+    @Override
+    public Optional<HandoffTicket> findHandoffTicket(ConversationId conversationId) {
+        return Optional.ofNullable(handoffTicketByConversation.get(conversationId));
     }
 
     /** Ajuda os testes a inspecionar o que foi persistido; nao faz parte do contrato de ConversationStore. */

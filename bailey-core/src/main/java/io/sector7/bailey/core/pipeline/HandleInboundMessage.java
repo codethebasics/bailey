@@ -2,6 +2,7 @@ package io.sector7.bailey.core.pipeline;
 
 import io.sector7.bailey.core.domain.Contact;
 import io.sector7.bailey.core.domain.Conversation;
+import io.sector7.bailey.core.domain.ConversationState;
 import io.sector7.bailey.core.domain.DomainEvent;
 import io.sector7.bailey.core.domain.HandoffDecision;
 import io.sector7.bailey.core.domain.HandoffReason;
@@ -114,7 +115,12 @@ public final class HandleInboundMessage {
                 conversation, resolvedMessage, contact, config.businessHours(), config.handoffKeywords());
 
         return switch (policyDecision) {
-            case PolicyDecision.BlockSilently blocked -> Optional.empty();
+            case PolicyDecision.BlockSilently blocked -> {
+                if (isHandoffActive(conversation.state())) {
+                    dispatcher.forwardToHandoff(conversation, resolvedMessage);
+                }
+                yield Optional.empty();
+            }
             case PolicyDecision.RespondWithNotice notice -> Optional.of(dispatchReply(
                     resolvedMessage, conversation, List.of(new ReplyPart.Text(notice.notice())), null, List.of()));
             case PolicyDecision.RequestHandoff requestHandoff -> Optional.of(dispatchReply(
@@ -175,6 +181,10 @@ public final class HandleInboundMessage {
                 last.conversationRef(), MessageType.TEXT, combinedText, null, last.timestamp(), last.metadata());
 
         return processBufferedTurn(conversation, combinedMessage, config);
+    }
+
+    private static boolean isHandoffActive(ConversationState state) {
+        return state == ConversationState.HANDOFF_PENDING || state == ConversationState.HUMAN_ACTIVE;
     }
 
     private @Nullable String resolveText(InboundMessage message) {
