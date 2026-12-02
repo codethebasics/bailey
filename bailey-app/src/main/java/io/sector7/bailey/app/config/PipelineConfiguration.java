@@ -2,12 +2,15 @@ package io.sector7.bailey.app.config;
 
 import io.sector7.bailey.core.pipeline.Agent;
 import io.sector7.bailey.core.pipeline.Buffer;
+import io.sector7.bailey.core.pipeline.CloseConversation;
 import io.sector7.bailey.core.pipeline.Dispatcher;
 import io.sector7.bailey.core.pipeline.Guardrails;
 import io.sector7.bailey.core.pipeline.HandleInboundMessage;
+import io.sector7.bailey.core.pipeline.HandoffTimeout;
 import io.sector7.bailey.core.pipeline.Ingest;
 import io.sector7.bailey.core.pipeline.MediaProcessing;
 import io.sector7.bailey.core.pipeline.Policies;
+import io.sector7.bailey.core.pipeline.ReleaseHandoff;
 import io.sector7.bailey.core.port.ConversationStore;
 import io.sector7.bailey.core.port.EventPublisher;
 import io.sector7.bailey.core.port.HandoffPort;
@@ -57,10 +60,32 @@ public class PipelineConfiguration {
         return new Guardrails();
     }
 
+    /**
+     * handoffTimeout e {@code @Nullable} (SchedulerConfiguration so compoe
+     * esse bean quando spring.flyway.enabled=true, mesmo motivo do Buffer)
+     * - contextos sem Scheduler real simplesmente nao agendam a liberacao
+     * automatica do transbordo; ReleaseHandoff (chamado manualmente via API
+     * ou pelo job quando ele existir) continua funcionando normalmente.
+     */
     @Bean
     public Dispatcher dispatcher(ConversationStore conversationStore, HandoffPort handoffPort,
-                                  EventPublisher eventPublisher, TransactionRunner transactionRunner, Clock clock) {
-        return new Dispatcher(conversationStore, handoffPort, eventPublisher, transactionRunner, clock);
+                                  EventPublisher eventPublisher, TransactionRunner transactionRunner, Clock clock,
+                                  @Nullable HandoffTimeout handoffTimeout,
+                                  @Value("${bailey.pipeline.handoff-timeout:PT30M}") Duration handoffTimeoutDuration) {
+        return new Dispatcher(conversationStore, handoffPort, eventPublisher, transactionRunner, clock,
+                handoffTimeout, handoffTimeout == null ? null : handoffTimeoutDuration);
+    }
+
+    @Bean
+    public ReleaseHandoff releaseHandoff(ConversationStore conversationStore, EventPublisher eventPublisher,
+                                           TransactionRunner transactionRunner, Clock clock) {
+        return new ReleaseHandoff(conversationStore, eventPublisher, transactionRunner, clock);
+    }
+
+    @Bean
+    public CloseConversation closeConversation(ConversationStore conversationStore, EventPublisher eventPublisher,
+                                                  TransactionRunner transactionRunner, Clock clock) {
+        return new CloseConversation(conversationStore, eventPublisher, transactionRunner, clock);
     }
 
     @Bean

@@ -11,9 +11,12 @@ import io.sector7.bailey.adapters.events.webhook.WebhookDeliveryJob;
 import io.sector7.bailey.adapters.scheduler.dbscheduler.DbSchedulerJobScheduler;
 import io.sector7.bailey.app.channel.ChannelPortRegistry;
 import io.sector7.bailey.app.scheduler.ProcessBufferedTurnHandler;
+import io.sector7.bailey.app.scheduler.ReleaseHandoffTimeoutHandler;
 import io.sector7.bailey.core.pipeline.BotConfig;
 import io.sector7.bailey.core.pipeline.Buffer;
 import io.sector7.bailey.core.pipeline.HandleInboundMessage;
+import io.sector7.bailey.core.pipeline.HandoffTimeout;
+import io.sector7.bailey.core.pipeline.ReleaseHandoff;
 import io.sector7.bailey.core.port.ConversationStore;
 import io.sector7.bailey.core.port.JobScheduler;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -83,6 +86,29 @@ public class SchedulerConfiguration {
     }
 
     /**
+     * feature/channel-handoff-api: handler real do job agendado por
+     * {@link HandoffTimeout} (ARCHITECTURE.md secao 11) quando um
+     * transbordo abre. Sem ciclo de dependencia como processBufferedTurnHandler -
+     * ReleaseHandoff nao depende de nada que volte pro Scheduler, injetado
+     * direto, sem ObjectProvider.
+     */
+    @Bean
+    public ReleaseHandoffTimeoutHandler releaseHandoffTimeoutHandler(ReleaseHandoff releaseHandoff) {
+        return new ReleaseHandoffTimeoutHandler(releaseHandoff);
+    }
+
+    @Bean
+    public OneTimeTask<Map> releaseHandoffTimeoutTask(ReleaseHandoffTimeoutHandler handler) {
+        return Tasks.oneTime("release_handoff_timeout", Map.class)
+                .execute((taskInstance, executionContext) -> handler.handle(taskInstance.getData()));
+    }
+
+    @Bean
+    public HandoffTimeout handoffTimeout(JobScheduler jobScheduler) {
+        return new HandoffTimeout(jobScheduler);
+    }
+
+    /**
      * feature/adapter-webhook-delivery: fan-out de outbox_events pendentes
      * para webhook_deliveries + entrega assinada com retentativas. Intervalo
      * proprio (10s, via FixedDelay na propria RecurringTask) - mais espacado
@@ -103,11 +129,11 @@ public class SchedulerConfiguration {
 
     @Bean(initMethod = "start", destroyMethod = "stop")
     public Scheduler scheduler(DataSource dataSource, OneTimeTask<Map> processBufferedTurnTask,
-                                RecurringTask<Void> webhookDeliveryTask) {
+                                OneTimeTask<Map> releaseHandoffTimeoutTask, RecurringTask<Void> webhookDeliveryTask) {
         // webhookDeliveryTask so em startTasks(), nao tambem em create(...) - passar
         // a mesma task nos dois gera "Duplicate key" no TaskResolver (startTasks ja
         // registra a task para resolucao, alem de agendar a primeira execucao).
-        return Scheduler.create(dataSource, processBufferedTurnTask)
+        return Scheduler.create(dataSource, processBufferedTurnTask, releaseHandoffTimeoutTask)
                 .pollingInterval(Duration.ofSeconds(1))
                 // RecurringTask so ganha sua primeira execucao automaticamente se passada
                 // aqui (OnStartup) - passar so para Scheduler.create(...) registra a task

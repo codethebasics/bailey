@@ -65,6 +65,10 @@ bailey:
     # Scheduler real esta composto (SchedulerConfiguration, exige
     # spring.flyway.enabled=true).
     debounce-window: PT6S
+    # Liberacao automatica de um transbordo sem atendente (ARCHITECTURE.md
+    # secao 11; feature/channel-handoff-api) - so tem efeito quando o
+    # Scheduler real esta composto, mesma condicao do debounce acima.
+    handoff-timeout: PT30M
   bot:
     id: exemplo
     system-prompt: |
