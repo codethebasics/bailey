@@ -9,7 +9,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class WhatsAppCloudWebhookVerificationControllerTest {
 
     private final WhatsAppCloudWebhookVerificationController controller = new WhatsAppCloudWebhookVerificationController(
-            new WhatsAppCloudProperties(true, "tok", "phone", "secret", "verify-123", null));
+            new WhatsAppCloudProperties(true, "tok", "phone", "secret", "verify-123", null, null));
 
     @Test
     void returnsTheChallengeWhenModeAndTokenMatch() {

@@ -18,10 +18,14 @@ public record WhatsAppCloudProperties(
         @Nullable String phoneNumberId,
         @Nullable String appSecret,
         @Nullable String verifyToken,
-        @Nullable String apiVersion
+        @Nullable String apiVersion,
+        @Nullable String graphBaseUrl
 ) {
 
     public WhatsAppCloudProperties {
         apiVersion = apiVersion == null || apiVersion.isBlank() ? "v21.0" : apiVersion;
+        // default real (produção); testes de ponta a ponta apontam para o WireMock -
+        // ver WhatsAppCloudChannelAdapter, que já suportava isso desde feature/adapter-channel-whatsappcloud.
+        graphBaseUrl = graphBaseUrl == null || graphBaseUrl.isBlank() ? "https://graph.facebook.com" : graphBaseUrl;
     }
 }

@@ -110,6 +110,18 @@
             <artifactId>bailey-test-support</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- simula o Graph API da Meta em EndToEndWhatsAppFaqTest (feature/e2e-m2-whatsapp) -
+             versao/exclusions/jetty12 ja geridos no dependencyManagement do pom raiz. -->
+        <dependency>
+            <groupId>org.wiremock</groupId>
+            <artifactId>wiremock</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.wiremock</groupId>
+            <artifactId>wiremock-jetty12</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
