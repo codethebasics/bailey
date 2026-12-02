@@ -15,6 +15,7 @@ import io.sector7.bailey.core.domain.ReplyPart;
 import io.sector7.bailey.core.domain.InboundMessage;
 import io.sector7.bailey.core.domain.SourceRef;
 import io.sector7.bailey.core.port.ConversationStore;
+import io.sector7.bailey.core.port.HandoffTicket;
 import io.sector7.bailey.core.port.OptimisticLockException;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
@@ -234,6 +235,37 @@ class PostgresConversationStoreTest {
         store.recordIdempotentReply(botId, source, "msg-2", reply);
 
         assertThat(store.findIdempotentReply(botId, source, "msg-2")).contains(reply);
+    }
+
+    @Test
+    void findHandoffTicketIsEmptyWhenNoneWasSaved() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+
+        assertThat(store.findHandoffTicket(conversation.id())).isEmpty();
+    }
+
+    @Test
+    void savedHandoffTicketCanBeRetrievedByConversation() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+        HandoffTicket ticket = new HandoffTicket("ticket-1", botId, conversation.id(), "vendas");
+
+        store.saveHandoffTicket(conversation.id(), ticket);
+
+        assertThat(store.findHandoffTicket(conversation.id())).contains(ticket);
+    }
+
+    @Test
+    void savingANewHandoffTicketReplacesThePreviousOneForTheSameConversation() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+        store.saveHandoffTicket(conversation.id(), new HandoffTicket("ticket-1", botId, conversation.id(), null));
+
+        HandoffTicket second = new HandoffTicket("ticket-2", botId, conversation.id(), "vendas");
+        store.saveHandoffTicket(conversation.id(), second);
+
+        assertThat(store.findHandoffTicket(conversation.id())).contains(second);
     }
 
     @Test

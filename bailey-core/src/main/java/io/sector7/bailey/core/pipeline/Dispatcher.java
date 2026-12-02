@@ -4,11 +4,13 @@ import io.sector7.bailey.core.domain.Conversation;
 import io.sector7.bailey.core.domain.ConversationState;
 import io.sector7.bailey.core.domain.DomainEvent;
 import io.sector7.bailey.core.domain.HandoffDecision;
+import io.sector7.bailey.core.domain.InboundMessage;
 import io.sector7.bailey.core.domain.OutboundReply;
 import io.sector7.bailey.core.port.ConversationSnapshot;
 import io.sector7.bailey.core.port.ConversationStore;
 import io.sector7.bailey.core.port.EventPublisher;
 import io.sector7.bailey.core.port.HandoffPort;
+import io.sector7.bailey.core.port.HandoffTicket;
 import io.sector7.bailey.core.port.TransactionRunner;
 import org.jspecify.annotations.Nullable;
 
@@ -76,7 +78,8 @@ public final class Dispatcher {
                 conversation = store.save(conversation.withState(ConversationState.HANDOFF_PENDING));
                 ConversationSnapshot snapshot = new ConversationSnapshot(
                         conversation.id(), conversation.botId(), request.contact(), request.recentMessages());
-                handoffPort.open(snapshot, handoff);
+                HandoffTicket ticket = handoffPort.open(snapshot, handoff);
+                store.saveHandoffTicket(conversation.id(), ticket);
                 emitted.add(domainEvent("handoff.requested", conversation,
                         Map.of("reason", handoff.reason().name(), "summary", handoff.summary())));
                 if (handoffTimeout != null && handoffTimeoutDuration != null) {
@@ -96,6 +99,21 @@ public final class Dispatcher {
 
             return reply;
         });
+    }
+
+    /**
+     * Encaminha uma mensagem do usuario para quem assumiu o transbordo, em
+     * vez de responder (chamado por {@link HandleInboundMessage} quando as
+     * Politicas bloqueiam silenciosamente por HANDOFF_PENDING/HUMAN_ACTIVE -
+     * feature/pipeline-forward-to-handoff). Sem transacao: so leitura +
+     * uma chamada externa, nao ha escrita no banco para manter atomica.
+     * No-op se a conversa nao tiver um ticket aberto (handoff ja liberado,
+     * ou adapter que nao persiste - LoggingHandoffPort).
+     */
+    public void forwardToHandoff(Conversation conversation, InboundMessage message) {
+        Objects.requireNonNull(conversation, "conversation");
+        Objects.requireNonNull(message, "message");
+        store.findHandoffTicket(conversation.id()).ifPresent(ticket -> handoffPort.forwardUserMessage(ticket, message));
     }
 
     private DomainEvent domainEvent(String type, Conversation conversation, Map<String, Object> payload) {

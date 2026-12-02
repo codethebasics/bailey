@@ -10,6 +10,7 @@ import io.sector7.bailey.core.domain.MessageType;
 import io.sector7.bailey.core.domain.OutboundReply;
 import io.sector7.bailey.core.domain.ReplyPart;
 import io.sector7.bailey.core.domain.SourceRef;
+import io.sector7.bailey.core.port.HandoffTicket;
 import io.sector7.bailey.core.port.OptimisticLockException;
 import org.junit.jupiter.api.Test;
 
@@ -171,6 +172,34 @@ class FakeConversationStoreTest {
         store.appendMessage(conversation.id(), second, "trace-2");
 
         assertThat(store.findPendingInboundMessages(conversation.id())).containsExactly(second);
+    }
+
+    @Test
+    void findHandoffTicketIsEmptyWhenNoneWasSaved() {
+        assertThat(store.findHandoffTicket(io.sector7.bailey.core.domain.ConversationId.newId())).isEmpty();
+    }
+
+    @Test
+    void savedHandoffTicketCanBeRetrievedByConversation() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+        HandoffTicket ticket = new HandoffTicket("ticket-1", botId, conversation.id(), "vendas");
+
+        store.saveHandoffTicket(conversation.id(), ticket);
+
+        assertThat(store.findHandoffTicket(conversation.id())).contains(ticket);
+    }
+
+    @Test
+    void savingANewHandoffTicketReplacesThePreviousOneForTheSameConversation() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+        store.saveHandoffTicket(conversation.id(), new HandoffTicket("ticket-1", botId, conversation.id(), null));
+
+        HandoffTicket second = new HandoffTicket("ticket-2", botId, conversation.id(), "vendas");
+        store.saveHandoffTicket(conversation.id(), second);
+
+        assertThat(store.findHandoffTicket(conversation.id())).contains(second);
     }
 
     private InboundMessage message(Conversation conversation, String id, String text) {

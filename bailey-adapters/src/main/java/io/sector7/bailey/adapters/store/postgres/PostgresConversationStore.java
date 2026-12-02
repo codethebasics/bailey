@@ -14,6 +14,7 @@ import io.sector7.bailey.core.domain.MessageType;
 import io.sector7.bailey.core.domain.OutboundReply;
 import io.sector7.bailey.core.domain.SourceRef;
 import io.sector7.bailey.core.port.ConversationStore;
+import io.sector7.bailey.core.port.HandoffTicket;
 import io.sector7.bailey.core.port.OptimisticLockException;
 import org.slf4j.MDC;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -242,6 +243,33 @@ public final class PostgresConversationStore implements ConversationStore {
         return jdbcClient.sql("SELECT source_kind, channel_account_id FROM conversations WHERE id = :id")
                 .param("id", conversationId.value())
                 .query((rs, rowNum) -> new SourceRef(rs.getString("source_kind"), rs.getString("channel_account_id"), null))
+                .optional();
+    }
+
+    @Override
+    public void saveHandoffTicket(ConversationId conversationId, HandoffTicket ticket) {
+        jdbcClient.sql("""
+                        INSERT INTO handoffs (conversation_id, ticket_id, bot_id, department)
+                        VALUES (:conversationId, :ticketId, :botId, :department)
+                        ON CONFLICT (conversation_id) DO UPDATE SET
+                            ticket_id = EXCLUDED.ticket_id,
+                            bot_id = EXCLUDED.bot_id,
+                            department = EXCLUDED.department,
+                            updated_at = now()
+                        """)
+                .param("conversationId", conversationId.value())
+                .param("ticketId", ticket.id())
+                .param("botId", ticket.botId().value())
+                .param("department", ticket.department())
+                .update();
+    }
+
+    @Override
+    public Optional<HandoffTicket> findHandoffTicket(ConversationId conversationId) {
+        return jdbcClient.sql("SELECT ticket_id, bot_id, department FROM handoffs WHERE conversation_id = :conversationId")
+                .param("conversationId", conversationId.value())
+                .query((rs, rowNum) -> new HandoffTicket(
+                        rs.getString("ticket_id"), new BotId(rs.getString("bot_id")), conversationId, rs.getString("department")))
                 .optional();
     }
 

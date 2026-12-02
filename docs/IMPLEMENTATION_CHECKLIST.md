@@ -246,7 +246,7 @@ isso com entrega de fato, selecionável por configuração do bot.
       `ChannelPort` já existente (Cloud API/Evolution) — `feature/adapter-handoff-whatsapp-notify`
 - [x] `ChatwootHandoffPort`: cria contato/conversa no Chatwoot via API
       real e encaminha as mensagens — `feature/adapter-handoff-chatwoot`
-- [ ] Rotear mensagens recebidas durante `HANDOFF_PENDING`/`HUMAN_ACTIVE`
+- [x] Rotear mensagens recebidas durante `HANDOFF_PENDING`/`HUMAN_ACTIVE`
       para `HandoffPort.forwardUserMessage` em vez de só silenciar
       (`Policies`/`HandleInboundMessage` hoje retornam `BlockSilently` e
       não chamam nada — AGENTS.md regra 9 ainda vale para a *resposta*
@@ -1779,6 +1779,54 @@ código sem depender da sessão de chat que o gerou.
     de roteamento de mensagens durante `HANDOFF_PENDING`/`HUMAN_ACTIVE`
     (`feature/pipeline-forward-to-handoff`) segue como o próximo item
     dessa seção.
+
+### `feature/pipeline-forward-to-handoff` (M3)
+
+- **Motivo:** fechar a lacuna identificada em todos os três adapters de
+  entrega de transbordo anteriores — `HandoffPort.forwardUserMessage`
+  tinha implementação real nos três, mas nada no pipeline a chamava.
+  Mensagens do usuário recebidas depois de pedir um atendente
+  simplesmente desapareciam (`BlockSilently` sem nenhum efeito).
+- **Descoberta ao investigar, antes de implementar**: `ConversationState.botMayRespond()`
+  só excluía `HUMAN_ACTIVE` (`this != HUMAN_ACTIVE`) — uma conversa em
+  `HANDOFF_PENDING` (pedido feito, atendente ainda não assumiu) **não**
+  era bloqueada, então o bot continuava respondendo normalmente nesse
+  estado. Isso não era o item pedido originalmente, mas é o mesmo bug:
+  sem bloquear `HANDOFF_PENDING` também, não haveria nenhum momento em
+  que uma mensagem do usuário precisasse ser roteada em vez de
+  respondida pelo bot. Resolvido como parte desta branch, não um item
+  separado — a correção (`this == BOT_ACTIVE || this == CLOSED`,
+  preservando o comportamento já existente de `CLOSED`) é uma linha,
+  sem efeito colateral em nenhum teste existente (nenhum cobria esse
+  caso) — `ConversationTest` ganhou um caso novo (`handoffPendingNeverResponds`).
+- **Resolve:**
+  - `ConversationStore` ganha `saveHandoffTicket`/`findHandoffTicket`
+    (um ticket ativo por conversa, sobrescrito a cada novo transbordo) —
+    implementado em `InMemoryConversationStore` (core), `FakeConversationStore`
+    (`bailey-test-support`) e `PostgresConversationStore` (migração
+    `V7__handoffs_schema.sql`, nova tabela `handoffs`).
+  - `Dispatcher.dispatch()` agora guarda o `HandoffTicket` retornado por
+    `handoffPort.open(...)` (antes descartado) via `saveHandoffTicket`.
+  - `Dispatcher` ganha `forwardToHandoff(conversation, message)`: lê o
+    ticket da conversa e chama `handoffPort.forwardUserMessage` se
+    existir; no-op se não (handoff já liberado, ou nunca houve um).
+    Sem transação própria — só leitura + uma chamada externa, nada pra
+    manter atômico.
+  - `HandleInboundMessage.handle()`: no caso `PolicyDecision.BlockSilently`,
+    se o estado da conversa é `HANDOFF_PENDING`/`HUMAN_ACTIVE`, chama
+    `dispatcher.forwardToHandoff` antes de retornar vazio — opt-out e
+    off-hours `register_only` (os outros dois motivos de `BlockSilently`)
+    continuam sem encaminhar nada, correto (não há transbordo ativo).
+  - Testes novos em `DispatcherTest` (persistência do ticket,
+    `forwardToHandoff` com e sem ticket) e `HandleInboundMessageTest`
+    (`HANDOFF_PENDING` bloqueia e não chama o Agente; `HUMAN_ACTIVE`
+    encaminha a mensagem pro ticket aberto) — TDD, com `InMemoryHandoffPort`
+    (fake local do core) ganhando rastreamento real de mensagens
+    encaminhadas (antes era um no-op comentado "não exercitado pelo
+    Dispatcher").
+  - Com isso, a seção 12 do marco M3 está completa de ponta a ponta:
+    decisão de transbordo → entrega real (três adapters) → ticket
+    persistido → mensagens subsequentes roteadas, não silenciadas.
 
 ---
 

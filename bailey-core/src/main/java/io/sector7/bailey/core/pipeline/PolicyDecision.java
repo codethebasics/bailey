@@ -7,7 +7,13 @@ public sealed interface PolicyDecision {
     /** Nenhuma politica se aplicou; segue para o Agent. */
     record Continue() implements PolicyDecision {}
 
-    /** HUMAN_ACTIVE, contato em opt-out ou fora do horario com register_only: so registra, nao responde. */
+    /**
+     * HANDOFF_PENDING/HUMAN_ACTIVE, contato em opt-out ou fora do horario
+     * com register_only: so registra, nao responde. Nos dois primeiros
+     * casos, {@link HandleInboundMessage} ainda encaminha a mensagem para
+     * quem assumiu o transbordo (feature/pipeline-forward-to-handoff) -
+     * "nao responde" e sobre o bot, nao sobre a mensagem ser descartada.
+     */
     record BlockSilently() implements PolicyDecision {}
 
     /** Palavra-chave de transbordo imediato. */
