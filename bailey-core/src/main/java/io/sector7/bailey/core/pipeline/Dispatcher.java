@@ -10,8 +10,10 @@ import io.sector7.bailey.core.port.ConversationStore;
 import io.sector7.bailey.core.port.EventPublisher;
 import io.sector7.bailey.core.port.HandoffPort;
 import io.sector7.bailey.core.port.TransactionRunner;
+import org.jspecify.annotations.Nullable;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -34,14 +36,32 @@ public final class Dispatcher {
     private final EventPublisher events;
     private final TransactionRunner tx;
     private final Clock clock;
+    private final @Nullable HandoffTimeout handoffTimeout;
+    private final @Nullable Duration handoffTimeoutDuration;
 
     public Dispatcher(ConversationStore store, HandoffPort handoffPort, EventPublisher events,
                        TransactionRunner tx, Clock clock) {
+        this(store, handoffPort, events, tx, clock, null, null);
+    }
+
+    /**
+     * @param handoffTimeout agenda a liberacao automatica do transbordo
+     *                        (ARCHITECTURE.md secao 11) via {@link HandoffTimeout}; {@code null}
+     *                        enquanto a infraestrutura real do Scheduler para esse job nao
+     *                        existir (docs/IMPLEMENTATION_CHECKLIST.md secao 11/14) - mesmo
+     *                        padrao adotado para o {@link Buffer} em feature/pipeline-buffer.
+     * @param handoffTimeoutDuration janela do timeout; {@code null} junto com {@code handoffTimeout == null}.
+     */
+    public Dispatcher(ConversationStore store, HandoffPort handoffPort, EventPublisher events,
+                       TransactionRunner tx, Clock clock, @Nullable HandoffTimeout handoffTimeout,
+                       @Nullable Duration handoffTimeoutDuration) {
         this.store = Objects.requireNonNull(store, "store");
         this.handoffPort = Objects.requireNonNull(handoffPort, "handoffPort");
         this.events = Objects.requireNonNull(events, "events");
         this.tx = Objects.requireNonNull(tx, "tx");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.handoffTimeout = handoffTimeout;
+        this.handoffTimeoutDuration = handoffTimeoutDuration;
     }
 
     public OutboundReply dispatch(DispatchRequest request) {
@@ -59,6 +79,9 @@ public final class Dispatcher {
                 handoffPort.open(snapshot, handoff);
                 emitted.add(domainEvent("handoff.requested", conversation,
                         Map.of("reason", handoff.reason().name(), "summary", handoff.summary())));
+                if (handoffTimeout != null && handoffTimeoutDuration != null) {
+                    handoffTimeout.schedule(conversation, clock.instant(), handoffTimeoutDuration);
+                }
             }
 
             emitted.add(domainEvent("reply.generated", conversation, Map.of("message_count", request.messages().size())));

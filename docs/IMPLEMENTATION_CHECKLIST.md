@@ -203,7 +203,86 @@ pipeline primeiro (testável com fakes), adapter real depois.
       `feature/e2e-m2-whatsapp`
 - [x] Revisar `AGENTS.md`/`ARCHITECTURE.md`: marcar M2 como entregue,
       abrir decisões em aberto relevantes como ADR
-- [ ] Criar a tag `m2-whatsapp` (ver "Tags de entrega" abaixo)
+- [x] Criar a tag `m2-whatsapp` (ver "Tags de entrega" abaixo)
+
+---
+
+## 11. M3 — Core: timeout de handoff e novos casos de uso
+
+Estados (`ConversationState`), handoff por palavra-chave (`Policies` →
+`PolicyDecision.RequestHandoff`) e horário de atendimento (`BusinessHours`)
+já existem desde M1/M2. O que falta no core é o que depende de haver
+entrega real de transbordo (seções 12–13) e dos dois casos de uso que os
+novos endpoints de API vão expor.
+
+- [x] `HandoffTimeout` (novo passo do pipeline, mesmo padrão do
+      `Buffer`/debounce): `Dispatcher` agenda, ao abrir um transbordo, um
+      job `release_handoff_timeout` via `JobScheduler` (ARCHITECTURE.md
+      seção 11). `ReleaseHandoff` (caso de uso novo): devolve a conversa
+      pro bot (`HANDOFF_PENDING`/`HUMAN_ACTIVE` → `BOT_ACTIVE`), emite
+      `handoff.released` — usado tanto pelo handler real do timeout
+      (seção 14, quando o job dispara) quanto pela liberação manual via
+      API (seção 14); nenhum cancelamento explícito de job é necessário
+      — o handler do timeout confere o estado atual da conversa antes de
+      agir e não faz nada se já não estiver mais em `HANDOFF_PENDING` (um
+      humano já assumiu ou já foi liberada) — `feature/pipeline-handoff-timeout`
+- [ ] `CloseConversation` (caso de uso novo): encerra a conversa
+      (→ `CLOSED`), emite `conversation.closed` — `feature/pipeline-close-conversation`
+
+## 12. M3 — Adapters: entrega real de transbordo
+
+`HandoffPort` já é chamado de verdade pelo `Dispatcher`; hoje o único
+adapter é `LoggingHandoffPort` (só loga). Esta seção substitui/complementa
+isso com entrega de fato, selecionável por configuração do bot.
+
+- [ ] Migração Flyway para tabela `handoffs` (referência externa do
+      transbordo — necessária para `forwardUserMessage` saber pra onde
+      rotear a próxima mensagem do usuário) — parte de
+      `feature/adapter-handoff-webhook`
+- [ ] `WebhookHandoffPort`: `open`/`forwardUserMessage` via `POST`
+      assinado (HMAC, mesmo padrão de `X-Bailey-Signature` usado na
+      entrega de eventos da seção 13) para uma URL configurada no bot —
+      `feature/adapter-handoff-webhook`
+- [ ] `WhatsAppNotifyHandoffPort`: notifica um número humano via
+      `ChannelPort` já existente (Cloud API/Evolution) — `feature/adapter-handoff-whatsapp-notify`
+- [ ] `ChatwootHandoffPort`: cria contato/conversa no Chatwoot via API
+      real e encaminha as mensagens — `feature/adapter-handoff-chatwoot`
+
+## 13. M3 — Adapters: entrega de eventos (webhooks de integração)
+
+Outbox (`EventPublisher`/`PostgresOutboxEventPublisher`, tabela
+`outbox_events`) já escreve eventos de verdade desde M1; falta o job que
+lê os eventos pendentes e entrega por HTTP a quem assinou.
+
+- [ ] Migrações Flyway para `webhook_subscriptions` e `webhook_deliveries`
+      (ARCHITECTURE.md seção 15) — parte de `feature/adapter-webhook-delivery`
+- [ ] Endpoint `POST /v1/webhooks/subscriptions` (CRUD de assinaturas por
+      bot/tipo de evento) — `feature/channel-webhook-subscriptions-api`
+- [ ] Job de entrega (`Scheduler`/db-scheduler, mesmo padrão do buffer):
+      lê `outbox_events` pendentes, casa com assinaturas, assina
+      (`X-Bailey-Event-Id`/`X-Bailey-Timestamp`/`X-Bailey-Signature`),
+      entrega via `POST`, retentativa exponencial, move pra DLQ após o
+      limite — `feature/adapter-webhook-delivery`
+
+## 14. M3 — App: API de transbordo manual e modo `callback`
+
+- [ ] Endpoints `POST /v1/conversations/{id}/handoff/release` e
+      `POST /v1/conversations/{id}/close`, gated pelos escopos de API key
+      `handoff:write`/`events:manage` (verificar se já existem no modelo
+      de `ApiKey`; criar se faltarem) — `feature/channel-handoff-api`
+- [ ] Modo `callback` do canal cérebro: `reply_mode: callback` responde
+      `202` imediato e entrega a resposta depois via `POST` assinado para
+      `callback_url` (configurável no `BotConfig` ou por requisição,
+      ARCHITECTURE.md seção 9) — `feature/channel-brain-callback-mode`
+
+## 15. Entrega do marco M3 (Humano e eventos)
+
+- [ ] Teste de ponta a ponta: pedido de transbordo real (palavra-chave →
+      `HANDOFF_PENDING` → entrega por um adapter real) + evento de outbox
+      entregue por webhook assinado + `reply_mode: callback` — `feature/e2e-m3-humano-eventos`
+- [ ] Revisar `AGENTS.md`/`ARCHITECTURE.md`: marcar M3 como entregue,
+      abrir decisões em aberto relevantes como ADR
+- [ ] Criar a tag `m3-humano-eventos` (ver "Tags de entrega" abaixo)
 
 ---
 
@@ -1514,6 +1593,42 @@ código sem depender da sessão de chat que o gerou.
     adapters de canal são testados isoladamente) — primeira vez que
     `bailey-app` simula um provedor HTTP externo em teste, não só
     Testcontainers/MockMvc.
+
+### `feature/pipeline-handoff-timeout` (M3)
+
+- **Motivo:** primeiro item do marco M3 — hoje um transbordo
+  (`HANDOFF_PENDING`) só volta pro bot se alguém chamar algo manualmente;
+  sem um atendente real ainda disponível nos testes/produção, nada
+  libera a conversa de volta automaticamente se o atendimento não
+  acontecer (ARCHITECTURE.md seção 11).
+- **Resolve:** dois novos casos de uso puros no core, testados com fakes
+  (`HandoffTimeoutTest`, `ReleaseHandoffTest`, TDD):
+  - `HandoffTimeout` (novo, mesmo padrão do `Buffer`): só agenda/reagenda
+    um job `release_handoff_timeout` por conversa via `JobScheduler`,
+    não lê nem cancela nada.
+  - `ReleaseHandoff` (novo): devolve a conversa pro bot
+    (`HANDOFF_PENDING`/`HUMAN_ACTIVE` → `BOT_ACTIVE`) e emite
+    `handoff.released` com um `reason` livre (`"timeout"`/`"manual"`).
+    Idempotente por desenho: se a conversa já não estiver em nenhum dos
+    dois estados de origem (já liberada, ou fechada), não faz nada — por
+    isso **não foi preciso adicionar cancelamento ao `JobScheduler`**: o
+    job do timeout, ao disparar, encontra um no-op se um atendente já
+    liberou/assumiu antes.
+  - `Dispatcher` ganha um construtor novo (7 args) com
+    `@Nullable HandoffTimeout`/`@Nullable Duration` — ao abrir um
+    transbordo, agenda o timeout só se os dois estiverem presentes; o
+    construtor antigo (5 args, usado por `PipelineConfiguration` hoje)
+    delega para o novo com `null, null`, preservando o comportamento
+    atual sem mudar nenhum call site existente.
+  - **Deliberadamente não fez nesta branch** (mesmo padrão adotado para
+    o `Buffer` em `feature/pipeline-buffer`, antes do Scheduler real
+    existir): não registrou nenhum bean `HandoffTimeout` real em
+    `PipelineConfiguration`/`SchedulerConfiguration`, nem um handler/task
+    real para o job `release_handoff_timeout`. Fazer isso agora
+    agendaria um job contra o `Scheduler`/db-scheduler real sem nenhum
+    `OneTimeTask` registrado pra ele, o que falha em tempo de execução.
+    Essa fiação (handler real + liberação manual via API) é o próximo
+    item (seção 14 do checklist).
 
 ---
 
