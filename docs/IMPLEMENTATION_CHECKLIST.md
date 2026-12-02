@@ -150,7 +150,7 @@ adapter já existem desde o scaffold inicial (`feature/config`), vazias.
 M2 é escrever o conteúdo. Ordem de dentro para fora, como no M1: passo de
 pipeline primeiro (testável com fakes), adapter real depois.
 
-- [ ] `Buffer` (novo passo do pipeline, entre Ingest e Políticas):
+- [x] `Buffer` (novo passo do pipeline, entre Ingest e Políticas):
       agenda/reagenda um job de debounce por conversa via `JobScheduler`
       (ARCHITECTURE.md seção 6.2 — padrão de 4 a 8 s); **desativado** em
       `reply_mode: sync` (seção 9) — o modo cérebro continua processando
