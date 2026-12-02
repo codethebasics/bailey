@@ -17,9 +17,10 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
  * Autenticacao via API key (ARCHITECTURE.md secao 9): sem sessao, sem
  * login form/basic - so o ApiKeyAuthenticationFilter decide quem esta
  * autenticado. messages:write e exigido para POST /v1/messages,
- * events:manage para POST /v1/webhooks/subscriptions; os demais escopos
- * (conversations:read, handoff:write, kb:write) entram junto dos
- * endpoints que ainda nao existem.
+ * events:manage para POST /v1/webhooks/subscriptions, handoff:write para
+ * POST /v1/conversations/{id}/handoff/release e /close; os demais escopos
+ * (conversations:read, kb:write) entram junto dos endpoints que ainda nao
+ * existem.
  */
 @Configuration
 public class SecurityConfiguration {
@@ -59,6 +60,8 @@ public class SecurityConfiguration {
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/channels/**").permitAll()
                         .requestMatchers(org.springframework.http.HttpMethod.POST, "/v1/messages").hasAuthority("messages:write")
                         .requestMatchers(org.springframework.http.HttpMethod.POST, "/v1/webhooks/subscriptions").hasAuthority("events:manage")
+                        .requestMatchers(org.springframework.http.HttpMethod.POST, "/v1/conversations/*/handoff/release").hasAuthority("handoff:write")
+                        .requestMatchers(org.springframework.http.HttpMethod.POST, "/v1/conversations/*/close").hasAuthority("handoff:write")
                         .anyRequest().authenticated())
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint((request, response, ex) -> response.sendError(HttpServletResponse.SC_UNAUTHORIZED))

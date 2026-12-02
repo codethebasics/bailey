@@ -3,7 +3,10 @@ package io.sector7.bailey.app.security;
 import io.sector7.bailey.adapters.events.webhook.WebhookSubscription;
 import io.sector7.bailey.adapters.events.webhook.WebhookSubscriptionRepository;
 import io.sector7.bailey.app.TestAiStubsConfiguration;
+import io.sector7.bailey.core.domain.ContactId;
 import io.sector7.bailey.core.domain.ContactRef;
+import io.sector7.bailey.core.domain.Conversation;
+import io.sector7.bailey.core.domain.ConversationState;
 import io.sector7.bailey.core.domain.InboundMessage;
 import io.sector7.bailey.core.domain.MessageType;
 import io.sector7.bailey.core.domain.OutboundReply;
@@ -11,7 +14,9 @@ import io.sector7.bailey.core.domain.ReplyPart;
 import io.sector7.bailey.core.domain.ConversationId;
 import io.sector7.bailey.core.domain.SourceRef;
 import io.sector7.bailey.core.domain.BotId;
+import io.sector7.bailey.core.pipeline.CloseConversation;
 import io.sector7.bailey.core.pipeline.HandleInboundMessage;
+import io.sector7.bailey.core.pipeline.ReleaseHandoff;
 import io.sector7.bailey.core.port.ChannelPort;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,6 +33,7 @@ import java.util.Optional;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -59,6 +65,12 @@ class SecurityFilterChainTest {
 
     @MockitoBean
     private WebhookSubscriptionRepository webhookSubscriptionRepository;
+
+    @MockitoBean
+    private ReleaseHandoff releaseHandoff;
+
+    @MockitoBean
+    private CloseConversation closeConversation;
 
     @Test
     void allowsActuatorHealthWithoutAnApiKey() throws Exception {
@@ -156,5 +168,47 @@ class SecurityFilterChainTest {
                                 {"url": "https://x.com", "secret": "s", "event_types": ["kb.miss"]}
                                 """))
                 .andExpect(status().isCreated());
+    }
+
+    @Test
+    void rejectsHandoffReleaseWithoutAnAuthorizationHeader() throws Exception {
+        mockMvc.perform(post("/v1/conversations/" + ConversationId.newId().value() + "/handoff/release"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void rejectsHandoffReleaseWithoutTheHandoffWriteScope() throws Exception {
+        when(apiKeyRepository.findActiveByHash(anyString())).thenReturn(Optional.of(
+                new ApiKeyRecord("id-1", "chave-sem-escopo", List.of("messages:write"), List.of("exemplo"))));
+
+        mockMvc.perform(post("/v1/conversations/" + ConversationId.newId().value() + "/handoff/release")
+                        .header("Authorization", "Bearer chave-sem-escopo"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void acceptsAValidKeyWithTheHandoffWriteScopeForRelease() throws Exception {
+        ConversationId conversationId = ConversationId.newId();
+        when(apiKeyRepository.findActiveByHash(anyString())).thenReturn(Optional.of(
+                new ApiKeyRecord("id-1", "chave-valida", List.of("handoff:write"), List.of("exemplo"))));
+        when(releaseHandoff.release(eq(conversationId), anyString())).thenReturn(Optional.of(new Conversation(
+                conversationId, new BotId("exemplo"), new ContactId("5561999990000"), ConversationState.BOT_ACTIVE, 1L, null, null)));
+
+        mockMvc.perform(post("/v1/conversations/" + conversationId.value() + "/handoff/release")
+                        .header("Authorization", "Bearer chave-valida"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void acceptsAValidKeyWithTheHandoffWriteScopeForClose() throws Exception {
+        ConversationId conversationId = ConversationId.newId();
+        when(apiKeyRepository.findActiveByHash(anyString())).thenReturn(Optional.of(
+                new ApiKeyRecord("id-1", "chave-valida", List.of("handoff:write"), List.of("exemplo"))));
+        when(closeConversation.close(eq(conversationId), anyString())).thenReturn(Optional.of(new Conversation(
+                conversationId, new BotId("exemplo"), new ContactId("5561999990000"), ConversationState.CLOSED, 1L, null, null)));
+
+        mockMvc.perform(post("/v1/conversations/" + conversationId.value() + "/close")
+                        .header("Authorization", "Bearer chave-valida"))
+                .andExpect(status().isOk());
     }
 }

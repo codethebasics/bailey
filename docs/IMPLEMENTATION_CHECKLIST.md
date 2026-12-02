@@ -278,10 +278,11 @@ lê os eventos pendentes e entrega por HTTP a quem assinou.
 
 ## 14. M3 — App: API de transbordo manual e modo `callback`
 
-- [ ] Endpoints `POST /v1/conversations/{id}/handoff/release` e
-      `POST /v1/conversations/{id}/close`, gated pelos escopos de API key
-      `handoff:write`/`events:manage` (verificar se já existem no modelo
-      de `ApiKey`; criar se faltarem) — `feature/channel-handoff-api`
+- [x] Endpoints `POST /v1/conversations/{id}/handoff/release` e
+      `POST /v1/conversations/{id}/close`, gated pelo escopo de API key
+      `handoff:write` (os dois — ARCHITECTURE.md seção 9, não
+      `events:manage`; escopo já existe no modelo de `ApiKey` — é texto
+      livre, não um enum) — `feature/channel-handoff-api`
 - [ ] Modo `callback` do canal cérebro: `reply_mode: callback` responde
       `202` imediato e entrega a resposta depois via `POST` assinado para
       `callback_url` (configurável no `BotConfig` ou por requisição,
@@ -1917,6 +1918,46 @@ código sem depender da sessão de chat que o gerou.
   - Com isso, a seção 13 do M3 (entrega de eventos de integração) está
     completa de ponta a ponta: outbox já escrevia desde M1; agora
     alguém de fato entrega.
+
+### `feature/channel-handoff-api` (M3, parte 1 — liberação/fechamento manual)
+
+- **Motivo:** fechar a fiação deixada deliberadamente pendente em
+  `feature/pipeline-handoff-timeout` ("handler real + liberação manual
+  via API é o próximo item"): `HandoffTimeout`/`ReleaseHandoff`/`CloseConversation`
+  existiam no core desde a seção 11, mas nenhum bean, nenhum endpoint e
+  nenhum job real os usava.
+- **Resolve:**
+  - `PipelineConfiguration` ganha beans para `ReleaseHandoff`/`CloseConversation`
+    (nenhum existia) e o `Dispatcher` passa a receber `@Nullable HandoffTimeout`
+    + `bailey.pipeline.handoff-timeout` (default `PT30M`) — mesmo padrão
+    `@Nullable` do `Buffer`/debounce; o construtor de 5 args de
+    `Dispatcher` continua existindo, nenhum call site precisou mudar.
+  - `SchedulerConfiguration` ganha o handler real do job
+    `release_handoff_timeout`: `ReleaseHandoffTimeoutHandler` (novo,
+    `bailey-app`) chama `ReleaseHandoff` direto — sem o `ObjectProvider`
+    que `ProcessBufferedTurnHandler` precisa, porque `ReleaseHandoff`
+    não depende de nada que volte pro Scheduler (nenhum ciclo aqui) —
+    e o bean `HandoffTimeout` (antes sempre `null`, agora composto de
+    verdade quando `spring.flyway.enabled=true`).
+  - `ConversationsController` (novo): `POST /v1/conversations/{id}/handoff/release`
+    e `/close`, escopo `handoff:write` nos dois (não `events:manage`
+    como o checklist dizia antes de eu checar o `ARCHITECTURE.md` de
+    verdade — corrigido). `close` captura o `IllegalStateException` de
+    `Conversation.withState` (transição inválida, ex. tentar fechar uma
+    conversa ainda em `HANDOFF_PENDING`) e devolve `409`, não deixa
+    virar `500` — tratamento local no controller, não um
+    `@ExceptionHandler` global pra `IllegalStateException` (esse tipo é
+    usado por código do core pra motivos bem mais genéricos; um handler
+    global mascararia bugs reais como falso-conflito).
+  - `HandoffTimeoutEndToEndTest` (novo, Testcontainers + Spring context
+    completo, `handoff-timeout=PT1S`): abre um transbordo via
+    `Dispatcher.dispatch` de verdade e prova que a conversa volta sozinha
+    pra `BOT_ACTIVE` depois do timeout, sem nenhum atendente assumir —
+    primeira prova de ponta a ponta de que `HandoffTimeout`→Scheduler→`ReleaseHandoff`
+    fecha o círculo.
+  - **Pendente, deliberadamente fora desta branch**: modo `callback` do
+    canal cérebro (segundo bullet desta seção) — item independente,
+    `feature/channel-brain-callback-mode`.
 
 ---
 
