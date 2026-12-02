@@ -35,6 +35,7 @@ public class WhatsAppCloudChannelConfiguration {
                 properties.accessToken(),
                 properties.appSecret(),
                 properties.apiVersion(),
+                properties.graphBaseUrl(),
                 restClient,
                 objectMapper,
                 clock);

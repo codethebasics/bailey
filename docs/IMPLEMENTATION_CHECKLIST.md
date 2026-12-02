@@ -198,7 +198,7 @@ pipeline primeiro (testável com fakes), adapter real depois.
 
 ## 10. Entrega do marco M2 (WhatsApp)
 
-- [ ] Teste de ponta a ponta de um fluxo de FAQ completo via webhook do
+- [x] Teste de ponta a ponta de um fluxo de FAQ completo via webhook do
       WhatsApp (Testcontainers, `LlmPort` fake ou `-Plive` manual) —
       `feature/e2e-m2-whatsapp`
 - [ ] Revisar `AGENTS.md`/`ARCHITECTURE.md`: marcar M2 como entregue,
@@ -1477,6 +1477,43 @@ código sem depender da sessão de chat que o gerou.
   reais para `parseWebhook`) — prova inclusive os casos de payload
   ignorado (evento errado, eco, grupo) e a rejeição de mídia sem base64
   inline.
+
+### `feature/e2e-m2-whatsapp` (M2)
+
+- **Motivo:** entrega do marco M2 — provar o fluxo completo de FAQ pelo
+  canal WhatsApp real de ponta a ponta, não só por partes (os testes
+  anteriores usavam `RecordingChannelPort`, um canal falso, para isolar
+  o pipeline/scheduler do canal de verdade).
+- **Resolve:** `EndToEndWhatsAppFaqTest` (novo, `bailey-app`) — dois
+  testes contra o **stack real do WhatsApp Cloud API**:
+  - Webhook com o payload oficial da Meta de verdade, assinado com
+    `X-Hub-Signature-256` (HMAC-SHA256 real, calculado no teste com o
+    mesmo `app-secret` configurado).
+  - `WhatsAppCloudChannelAdapter` real (não falso) — `enabled=true`,
+    `graphBaseUrl` apontando para um WireMock que simula o Graph API da
+    Meta (`graph-base-url` ganhou suporte a configuração via
+    `WhatsAppCloudProperties`/`WhatsAppCloudChannelConfiguration`, que
+    só aceitavam o default `https://graph.facebook.com` até aqui).
+  - Pipeline real completo: `bufferingEnabled=true` de verdade, a
+    pergunta cai em `PolicyDecision.Continue` e só é respondida depois
+    da janela de debounce (`PT1S` neste teste) pelo Scheduler real —
+    por isso o teste faz polling (`awaitUntil`), igual
+    `ProcessBufferedTurnEndToEndTest`, em vez de esperar a resposta
+    dentro do próprio `POST` do webhook.
+  - Resposta despachada de volta via uma chamada `POST` real ao Graph
+    API simulado (WireMock), com o corpo exato esperado.
+  - Um segundo teste prova que uma assinatura inválida é rejeitada
+    **antes** de tocar no pipeline (nenhuma chamada ao Graph API).
+  - `LlmPort`/`VectorStore` seguem fakes (`TestAiStubsConfiguration`,
+    `knowledge.strict=false`) — AGENTS.md proíbe chamar um provedor de
+    IA real em teste automatizado, e o RAG real contra pgvector já tem
+    cobertura própria (`PgVectorKnowledgePortTest`). O ganho real deste
+    teste é o canal, não o conteúdo gerado pelo LLM.
+  - Precisou adicionar `wiremock`/`wiremock-jetty12` como dependência de
+    teste de `bailey-app` (só existia em `bailey-adapters`, onde os
+    adapters de canal são testados isoladamente) — primeira vez que
+    `bailey-app` simula um provedor HTTP externo em teste, não só
+    Testcontainers/MockMvc.
 
 ---
 
