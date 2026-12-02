@@ -226,7 +226,7 @@ novos endpoints de API vão expor.
       — o handler do timeout confere o estado atual da conversa antes de
       agir e não faz nada se já não estiver mais em `HANDOFF_PENDING` (um
       humano já assumiu ou já foi liberada) — `feature/pipeline-handoff-timeout`
-- [ ] `CloseConversation` (caso de uso novo): encerra a conversa
+- [x] `CloseConversation` (caso de uso novo): encerra a conversa
       (→ `CLOSED`), emite `conversation.closed` — `feature/pipeline-close-conversation`
 
 ## 12. M3 — Adapters: entrega real de transbordo
@@ -1629,6 +1629,32 @@ código sem depender da sessão de chat que o gerou.
     `OneTimeTask` registrado pra ele, o que falha em tempo de execução.
     Essa fiação (handler real + liberação manual via API) é o próximo
     item (seção 14 do checklist).
+
+### `feature/pipeline-close-conversation` (M3)
+
+- **Motivo:** terceiro e último caso de uso novo do core para M3 — hoje
+  nada transiciona uma conversa para `CLOSED`; sem isso, não há como
+  encerrar formalmente um atendimento nem emitir `conversation.closed`
+  para quem assina eventos.
+- **Resolve:** `CloseConversation` (novo, mesmo formato de
+  `ReleaseHandoff`: `ConversationStore` + `EventPublisher` +
+  `TransactionRunner` + `Clock`), testado com fakes (`CloseConversationTest`,
+  TDD). Diferença deliberada em relação a `ReleaseHandoff`: só o caso
+  "já fechada" é tratado como no-op idempotente (não reemite o evento);
+  fechar uma conversa ainda em `HANDOFF_PENDING` propaga o
+  `IllegalStateException` que `Conversation.withState` já lança para
+  transições inválidas (`HANDOFF_PENDING` só pode ir para `HUMAN_ACTIVE`
+  ou `BOT_ACTIVE` — ARCHITECTURE.md seção 11) em vez de engolir o erro —
+  ao contrário do timeout automático, fechar é uma ação explícita de
+  quem chama (futura API, seção 14), e um pedido de fechamento numa
+  conversa que ainda não passou por um atendente deve ser um erro
+  visível, não um no-op silencioso.
+- Com isso, os três casos de uso novos do core do marco M3 (seção 11)
+  estão completos; o próximo passo é a entrega real de transbordo
+  (seção 12) e, antes disso, a fiação do handler real do timeout +
+  endpoints de liberação/fechamento manual (seção 14), que finalmente
+  liga `HandoffTimeout`/`ReleaseHandoff`/`CloseConversation` a
+  infraestrutura de verdade.
 
 ---
 
