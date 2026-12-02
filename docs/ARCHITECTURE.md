@@ -401,9 +401,14 @@ Entregues por webhook para quem assinou, via outbox transacional, com retentativ
 
 Formato do envelope: `DomainEvent` (seção 5). Cabeçalhos de entrega:
 
-- `X-Atendente-Event-Id` (para o receptor deduplicar)
-- `X-Atendente-Timestamp`
-- `X-Atendente-Signature: sha256=<HMAC(secret, timestamp + "." + body)>`
+- `X-Bailey-Event-Id` (para o receptor deduplicar)
+- `X-Bailey-Timestamp`
+- `X-Bailey-Signature: sha256=<HMAC(secret, timestamp + "." + body)>`
+
+Mesmo esquema de assinatura usado pela entrega de transbordo (`HandoffPort`
+`webhook`, seção 8) — ainda que sejam caminhos de entrega diferentes (este
+é assíncrono via outbox com retentativas; `HandoffPort.open`/`forwardUserMessage`
+é síncrono, chamado de dentro da transação do `Dispatcher`).
 
 ---
 
