@@ -291,7 +291,7 @@ lê os eventos pendentes e entrega por HTTP a quem assinou.
 
 ## 15. Entrega do marco M3 (Humano e eventos)
 
-- [ ] Teste de ponta a ponta: pedido de transbordo real (palavra-chave →
+- [x] Teste de ponta a ponta: pedido de transbordo real (palavra-chave →
       `HANDOFF_PENDING` → entrega por um adapter real) + evento de outbox
       entregue por webhook assinado + `reply_mode: callback` — `feature/e2e-m3-humano-eventos`
 - [ ] Revisar `AGENTS.md`/`ARCHITECTURE.md`: marcar M3 como entregue,
@@ -2015,6 +2015,41 @@ código sem depender da sessão de chat que o gerou.
     anteriores, que usam `@WebMvcTest` sem security) — primeira vez
     que um teste deste projeto chama `/v1/messages` com uma API key de
     verdade seedada na tabela `api_keys`.
+
+### `feature/e2e-m3-humano-eventos` (M3)
+
+- **Motivo:** entrega do marco M3 — provar as três peças centrais do
+  marco (transbordo real, entrega de eventos, modo callback) funcionando
+  **juntas**, não só isoladas uma da outra como nos testes de cada
+  item anterior.
+- **Resolve:** `EndToEndM3HumanEventsTest` (novo, Testcontainers +
+  WireMock + Spring context completo) — um único pedido por
+  palavra-chave ("atendente") amarra, numa chamada só:
+  1. `Policies` decide `RequestHandoff` de verdade → `Dispatcher`
+     transiciona pra `HANDOFF_PENDING` → `WebhookHandoffPort` real
+     (não `LoggingHandoffPort`) entrega assinado.
+  2. O evento `handoff.requested` (outbox, mesma transação do
+     `Dispatcher`) é recolhido pelo `WebhookDeliveryJob` real — via o
+     Scheduler de verdade (`RecurringTask webhook_delivery`), não uma
+     chamada direta a `job.run()` — e entregue a uma
+     `webhook_subscription` cadastrada de verdade.
+  3. A chamada original a `POST /v1/messages` (`reply_mode: callback`)
+     recebe `202` na hora, sem esperar nada disso; só depois o
+     `CallbackNotifier` entrega a resposta final (já com o `handoff`
+     decidido) assinada pro `callback_url`.
+  - As três entregas (handoff, evento, callback) usam três endpoints
+    WireMock diferentes no mesmo servidor, confirmadas dentro de ~10s
+    cada (bem abaixo dos tempos limite usados nos testes) — prova que
+    a composição real dos beans (`HandoffConfiguration`/`SchedulerConfiguration`/`ChannelConfiguration`)
+    funciona de ponta a ponta, não só cada peça isolada.
+  - Primeiro teste deste projeto a popular `api_keys` com `ARRAY['messages:write']`
+    diretamente em SQL (`INSERT ... VALUES (..., ARRAY[...], ARRAY[...])`)
+    em vez de `Connection.createArrayOf` manual — mais simples, descoberto
+    ao ver esse padrão em `EndToEndSyncMessageTest`.
+  - Com isso, as seções 11 a 15 (minus revisão de docs e tag) do M3
+    estão completas: núcleo, adapters de transbordo, eventos de
+    integração, API manual, modo callback e a prova de que tudo isso
+    funciona junto.
 
 ---
 
