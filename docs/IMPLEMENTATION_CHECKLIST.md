@@ -263,13 +263,16 @@ Outbox (`EventPublisher`/`PostgresOutboxEventPublisher`, tabela
 `outbox_events`) já escreve eventos de verdade desde M1; falta o job que
 lê os eventos pendentes e entrega por HTTP a quem assinou.
 
-- [ ] Migrações Flyway para `webhook_subscriptions` e `webhook_deliveries`
-      (ARCHITECTURE.md seção 15) — parte de `feature/adapter-webhook-delivery`
-- [ ] Endpoint `POST /v1/webhooks/subscriptions` (CRUD de assinaturas por
-      bot/tipo de evento) — `feature/channel-webhook-subscriptions-api`
+- [x] Endpoint `POST /v1/webhooks/subscriptions` (cadastro de assinatura
+      por bot/tipos de evento — só o que o ARCHITECTURE.md seção 9
+      documenta; listar/remover ficam para quando houver necessidade
+      real) — migração `webhook_subscriptions` incluída aqui (precisa
+      existir para o endpoint funcionar) — `feature/channel-webhook-subscriptions-api`
+- [ ] Migração Flyway para `webhook_deliveries` (ARCHITECTURE.md seção 15)
+      — parte de `feature/adapter-webhook-delivery`
 - [ ] Job de entrega (`Scheduler`/db-scheduler, mesmo padrão do buffer):
-      lê `outbox_events` pendentes, casa com assinaturas, assina
-      (`X-Bailey-Event-Id`/`X-Bailey-Timestamp`/`X-Bailey-Signature`),
+      lê `outbox_events` pendentes, casa com `webhook_subscriptions`,
+      assina (`X-Bailey-Event-Id`/`X-Bailey-Timestamp`/`X-Bailey-Signature`),
       entrega via `POST`, retentativa exponencial, move pra DLQ após o
       limite — `feature/adapter-webhook-delivery`
 
@@ -1827,6 +1830,44 @@ código sem depender da sessão de chat que o gerou.
   - Com isso, a seção 12 do marco M3 está completa de ponta a ponta:
     decisão de transbordo → entrega real (três adapters) → ticket
     persistido → mensagens subsequentes roteadas, não silenciadas.
+
+### `feature/channel-webhook-subscriptions-api` (M3)
+
+- **Motivo:** primeiro passo da entrega de eventos de integração — antes
+  de existir qualquer job de entrega, precisa existir onde cadastrar
+  quem quer receber o quê (`ARCHITECTURE.md` seção 9: `POST /v1/webhooks/subscriptions`,
+  escopo `events:manage`).
+- **Resolve:**
+  - Migração `V8__webhook_subscriptions_schema.sql`: tabela
+    `webhook_subscriptions` (`bot_id`, `url`, `secret`, `event_types`).
+    `event_types` em `jsonb`, não `text[]` — evita a fricção de bind de
+    array Postgres via `JdbcClient` (confirmada em `ApiKeyRepositoryTest`,
+    que precisa de `Connection.createArrayOf` direto, não dá pra fazer
+    só com `JdbcClient.param()`); mesmo padrão já usado para dados
+    estruturados nesta base (`outbox_events.payload`).
+  - `WebhookSubscriptionRepository`/`WebhookSubscription` (novos,
+    `bailey-adapters`, testados com Testcontainers) — só escrita por
+    enquanto (`create`); leitura para o job de entrega é
+    `feature/adapter-webhook-delivery`.
+  - `WebhookSubscriptionsController`/`WebhookSubscriptionRequest` (novos,
+    `bailey-app`) — primeiro endpoint da API a de fato desserializar um
+    corpo JSON num DTO Java (`@Valid @RequestBody`, Bean Validation,
+    AGENTS.md regra 5); todo o resto da API até aqui usava
+    `RawRequest`/`Map` crus. `event_types` ganhou `@JsonProperty`
+    explícito (sem estratégia de naming snake_case global configurada
+    no projeto — mudar isso agora teria efeito amplo e não testado em
+    toda a API; escopo deste item é só o campo novo).
+  - `SecurityConfiguration` ganha `requestMatchers(POST, "/v1/webhooks/subscriptions").hasAuthority("events:manage")`
+    (escopo já documentado desde M1, nunca antes exigido por nenhum
+    endpoint real) — `SecurityFilterChainTest` ampliado com os três
+    casos (sem chave, sem escopo, escopo certo).
+  - **Escopo deliberadamente menor que "CRUD"**: só `POST` (criar) —
+    `ARCHITECTURE.md` não documenta `GET`/`DELETE` para este recurso;
+    não inventei esses endpoints. Se precisar listar/remover assinaturas
+    depois, é um item novo.
+  - `bot_id` da assinatura vem de `BotProperties` (instância), não do
+    corpo da requisição — mesmo modelo de M1 (um bot por instância) já
+    usado por `ApiKeyAuthenticationFilter`.
 
 ---
 

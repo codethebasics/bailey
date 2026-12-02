@@ -2,6 +2,7 @@ package io.sector7.bailey.app.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.sector7.bailey.adapters.events.outbox.PostgresOutboxEventPublisher;
+import io.sector7.bailey.adapters.events.webhook.WebhookSubscriptionRepository;
 import io.sector7.bailey.adapters.store.postgres.PostgresConversationStore;
 import io.sector7.bailey.adapters.tx.SpringTransactionRunner;
 import io.sector7.bailey.core.port.ConversationStore;
@@ -32,6 +33,11 @@ public class PersistenceConfiguration {
     @Bean
     public EventPublisher eventPublisher(JdbcClient jdbcClient, ObjectMapper objectMapper) {
         return new PostgresOutboxEventPublisher(jdbcClient, objectMapper);
+    }
+
+    @Bean
+    public WebhookSubscriptionRepository webhookSubscriptionRepository(JdbcClient jdbcClient, ObjectMapper objectMapper) {
+        return new WebhookSubscriptionRepository(jdbcClient, objectMapper);
     }
 
     @Bean
