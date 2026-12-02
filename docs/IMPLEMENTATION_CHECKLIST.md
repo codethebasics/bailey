@@ -244,7 +244,7 @@ isso com entrega de fato, selecionável por configuração do bot.
       `feature/adapter-handoff-webhook`
 - [x] `WhatsAppNotifyHandoffPort`: notifica um número humano via
       `ChannelPort` já existente (Cloud API/Evolution) — `feature/adapter-handoff-whatsapp-notify`
-- [ ] `ChatwootHandoffPort`: cria contato/conversa no Chatwoot via API
+- [x] `ChatwootHandoffPort`: cria contato/conversa no Chatwoot via API
       real e encaminha as mensagens — `feature/adapter-handoff-chatwoot`
 - [ ] Rotear mensagens recebidas durante `HANDOFF_PENDING`/`HUMAN_ACTIVE`
       para `HandoffPort.forwardUserMessage` em vez de só silenciar
@@ -1730,6 +1730,55 @@ código sem depender da sessão de chat que o gerou.
     continua deliberadamente fora de escopo aqui: `forwardUserMessage`
     tem uma implementação real, mas nada no pipeline a chama ainda
     (`feature/pipeline-forward-to-handoff`, seção 12, segue pendente).
+
+### `feature/adapter-handoff-chatwoot` (M3)
+
+- **Motivo:** terceiro e último adapter de entrega de transbordo — para
+  clientes que já usam Chatwoot como caixa de entrada de atendimento,
+  o transbordo precisa aparecer lá como uma conversa de verdade, não só
+  um webhook genérico ou uma mensagem de WhatsApp pro atendente.
+- **Pesquisa (antes de implementar, sem inventar contrato)**: consultei
+  a documentação oficial da **Application API** do Chatwoot
+  (developers.chatwoot.com/api-reference — distinta da Client API
+  pública de widget, que usa `inbox_identifier`/`contact_identifier`
+  para visitantes de site, não se aplica aqui). Confirmei: autenticação
+  por header `api_access_token` (token de agente/conta, não HMAC);
+  `POST /api/v1/accounts/{account_id}/contacts` (exige `inbox_id`);
+  `POST /api/v1/accounts/{account_id}/conversations` (exige `source_id`,
+  aceita `contact_id`/`inbox_id`/`status`); `POST
+  /api/v1/accounts/{account_id}/conversations/{id}/messages` (exige
+  `content`, aceita `message_type` incoming/outgoing e `private`).
+- **Resolve:** `ChatwootHandoffPort` (novo, `bailey-adapters`, testado
+  com WireMock): `open` cria o contato, a conversa (`source_id` =
+  `"bailey-" + conversationId`, estável e único por conversa Bailey) e
+  uma **nota privada** (`private: true`) com o resumo da decisão — nota,
+  não mensagem, porque essa conversa Chatwoot não está de fato ligada
+  ao WhatsApp real do contato (quem entrega de verdade pro cliente
+  continua sendo o `ChannelPort` do Bailey); `forwardUserMessage` posta
+  a mensagem do usuário como `message_type: incoming`, não privada, pra
+  aparecer no histórico da conversa como se fosse o próprio contato
+  escrevendo — é exatamente isso que é, só relayado.
+  - **Decisão de design**: `HandoffTicket.id()` guarda o **id da
+    conversa criada no Chatwoot** (`String.valueOf(chatwootConversationId)`),
+    não um UUID aleatório como os outros dois adapters — é o único jeito
+    de `forwardUserMessage` saber em qual conversa Chatwoot postar sem
+    precisar de uma tabela de mapeamento própria só para isso. Nada no
+    contrato de `HandoffTicket`/`HandoffPort` exige um formato
+    específico para `id()`, então isso não quebra nada.
+  - `HandoffConfiguration` ganha `bailey.handoff.adapter=chatwoot`,
+    exigindo `base-url`/`account-id`/`api-access-token`/`inbox-id`
+    configurados (`HandoffConfigurationTest` ampliado outra vez).
+  - **Limitação conhecida, não resolvida**: não verifica/reusa um
+    contato Chatwoot existente pelo `identifier` — cada transbordo cria
+    um contato novo, mesmo que seja o mesmo número de telefone de um
+    transbordo anterior. Aceitável para o escopo atual (um
+    `HandoffTicket` por transbordo); revisar se duplicidade de contato
+    no Chatwoot virar um problema real em uso de verdade.
+  - Com isso, os três adapters de entrega de transbordo da seção 12
+    (`webhook`/`whatsapp-notify`/`chatwoot`) estão completos. A lacuna
+    de roteamento de mensagens durante `HANDOFF_PENDING`/`HUMAN_ACTIVE`
+    (`feature/pipeline-forward-to-handoff`) segue como o próximo item
+    dessa seção.
 
 ---
 

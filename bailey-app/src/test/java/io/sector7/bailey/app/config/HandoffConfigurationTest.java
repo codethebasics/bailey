@@ -1,6 +1,7 @@
 package io.sector7.bailey.app.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.sector7.bailey.adapters.handoff.chatwoot.ChatwootHandoffPort;
 import io.sector7.bailey.adapters.handoff.logging.LoggingHandoffPort;
 import io.sector7.bailey.adapters.handoff.webhook.WebhookHandoffPort;
 import io.sector7.bailey.adapters.handoff.whatsappnotify.WhatsAppNotifyHandoffPort;
@@ -93,6 +94,31 @@ class HandoffConfigurationTest {
                         "bailey.handoff.adapter=whatsapp-notify",
                         "bailey.handoff.whatsapp-notify.attendant-phone-number=5561988887777",
                         "bailey.handoff.whatsapp-notify.channel-kind=evolution")
+                .run(context -> assertThatThrownBy(() -> context.getBean(HandoffPort.class))
+                        .hasRootCauseInstanceOf(IllegalStateException.class));
+    }
+
+    @Test
+    void selectingChatwootCreatesARealChatwootHandoffPort() {
+        contextRunner
+                .withPropertyValues(
+                        "bailey.handoff.adapter=chatwoot",
+                        "bailey.handoff.chatwoot.base-url=https://app.chatwoot.cliente.com",
+                        "bailey.handoff.chatwoot.account-id=7",
+                        "bailey.handoff.chatwoot.api-access-token=tok-123",
+                        "bailey.handoff.chatwoot.inbox-id=42")
+                .run(context -> {
+                    assertThat(context).hasSingleBean(HandoffPort.class);
+                    assertThat(context.getBean(HandoffPort.class)).isInstanceOf(ChatwootHandoffPort.class);
+                });
+    }
+
+    @Test
+    void selectingChatwootWithoutFullConfigFailsToStart() {
+        contextRunner
+                .withPropertyValues(
+                        "bailey.handoff.adapter=chatwoot",
+                        "bailey.handoff.chatwoot.base-url=https://app.chatwoot.cliente.com")
                 .run(context -> assertThatThrownBy(() -> context.getBean(HandoffPort.class))
                         .hasRootCauseInstanceOf(IllegalStateException.class));
     }
