@@ -14,6 +14,7 @@ import io.sector7.bailey.core.domain.SourceRef;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -141,5 +142,33 @@ class DispatcherTest {
         dispatcher.dispatch(baseRequest(conversation).build());
 
         assertThat(store.findPendingInboundMessages(conversation.id())).isEmpty();
+    }
+
+    @Test
+    void dispatchWithHandoffSchedulesTheAutoReleaseTimeoutWhenConfigured() {
+        InMemoryJobScheduler jobScheduler = new InMemoryJobScheduler();
+        Dispatcher dispatcherWithTimeout = new Dispatcher(store, handoffPort, events, tx, clock,
+                new HandoffTimeout(jobScheduler), Duration.ofMinutes(30));
+        Conversation conversation = newConversation();
+        HandoffDecision handoff = new HandoffDecision(HandoffReason.USER_REQUEST, "pediu atendente", null);
+
+        dispatcherWithTimeout.dispatch(baseRequest(conversation).handoff(handoff).build());
+
+        var job = jobScheduler.scheduledJobs().get(HandoffTimeout.jobId(conversation.id()));
+        assertThat(job).isNotNull();
+        assertThat(job.jobType()).isEqualTo(HandoffTimeout.JOB_TYPE);
+        assertThat(job.runAt()).isEqualTo(clock.instant().plus(Duration.ofMinutes(30)));
+    }
+
+    @Test
+    void dispatchWithoutHandoffNeverSchedulesATimeoutEvenWhenConfigured() {
+        InMemoryJobScheduler jobScheduler = new InMemoryJobScheduler();
+        Dispatcher dispatcherWithTimeout = new Dispatcher(store, handoffPort, events, tx, clock,
+                new HandoffTimeout(jobScheduler), Duration.ofMinutes(30));
+        Conversation conversation = newConversation();
+
+        dispatcherWithTimeout.dispatch(baseRequest(conversation).build());
+
+        assertThat(jobScheduler.scheduledJobs()).isEmpty();
     }
 }
