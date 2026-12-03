@@ -269,6 +269,25 @@ class PostgresConversationStoreTest {
     }
 
     @Test
+    void takePendingCallbackUrlIsEmptyWhenNoneWasSaved() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+
+        assertThat(store.takePendingCallbackUrl(conversation.id())).isEmpty();
+    }
+
+    @Test
+    void savedPendingCallbackUrlCanBeTakenOnceByTheSameConversation() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+
+        store.savePendingCallbackUrl(conversation.id(), "https://n8n.cliente.com/webhook/bailey-callback");
+
+        assertThat(store.takePendingCallbackUrl(conversation.id())).contains("https://n8n.cliente.com/webhook/bailey-callback");
+        assertThat(store.takePendingCallbackUrl(conversation.id())).isEmpty();
+    }
+
+    @Test
     void idempotentReplyIsScopedByBotAndSourceKindAndMessageId() {
         OutboundReply reply = new OutboundReply(
                 io.sector7.bailey.core.domain.ConversationId.newId(), List.of(), null, List.of());

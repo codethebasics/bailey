@@ -51,7 +51,7 @@ class HandleInboundMessageTest {
     private final MediaProcessing media = new MediaProcessing(speechToText, vision);
 
     private final HandleInboundMessage handler = new HandleInboundMessage(
-            ingest, policies, agent, guardrails, dispatcher, clock, buffer, Duration.ofSeconds(6), media);
+            ingest, policies, agent, guardrails, dispatcher, clock, store, buffer, Duration.ofSeconds(6), media);
 
     private final BotId botId = new BotId("clinica-sorriso");
     private final SourceRef source = new SourceRef("http", null, "n8n-exec-1");
@@ -255,6 +255,34 @@ class HandleInboundMessageTest {
 
         assertThat(result).isEmpty();
         assertThat(jobScheduler.scheduledJobs()).isEmpty();
+    }
+
+    @Test
+    void withBufferingEnabledAndACallbackUrlAContinueDecisionPersistsThePendingCallbackUrl() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+
+        Optional<OutboundReply> result = handler.handle(
+                message("msg-1", "Vocês atendem sábado?"), "trace-1", baseConfig().build(), true,
+                "https://n8n.cliente.com/webhook/bailey-callback");
+
+        assertThat(result).isEmpty();
+        assertThat(store.takePendingCallbackUrl(conversation.id())).contains("https://n8n.cliente.com/webhook/bailey-callback");
+    }
+
+    @Test
+    void withBufferingEnabledATransbordoKeywordWithACallbackUrlStillDispatchesImmediatelyWithoutPersistingAnything() {
+        // decisao deterministica (transbordo) despacha na hora, sem passar por
+        // deferToBuffer - o unico lugar que persiste o callback_url pendente.
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+
+        Optional<OutboundReply> result = handler.handle(
+                message("msg-1", "quero falar com atendente"), "trace-1", baseConfig().build(), true,
+                "https://n8n.cliente.com/webhook/bailey-callback");
+
+        assertThat(result).isPresent();
+        assertThat(store.takePendingCallbackUrl(conversation.id())).isEmpty();
     }
 
     @Test

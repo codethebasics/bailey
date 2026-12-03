@@ -105,9 +105,10 @@ public class PipelineConfiguration {
     @Bean
     public HandleInboundMessage handleInboundMessage(Ingest ingest, Policies policies, Agent agent,
                                                        Guardrails guardrails, Dispatcher dispatcher, Clock clock,
-                                                       MediaProcessing mediaProcessing, @Nullable Buffer buffer,
+                                                       ConversationStore conversationStore, MediaProcessing mediaProcessing,
+                                                       @Nullable Buffer buffer,
                                                        @Value("${bailey.pipeline.debounce-window:PT6S}") Duration debounceWindow) {
-        return new HandleInboundMessage(ingest, policies, agent, guardrails, dispatcher, clock,
+        return new HandleInboundMessage(ingest, policies, agent, guardrails, dispatcher, clock, conversationStore,
                 buffer, buffer == null ? null : debounceWindow, mediaProcessing);
     }
 }

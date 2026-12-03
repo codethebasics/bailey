@@ -1,6 +1,7 @@
 package io.sector7.bailey.app.scheduler;
 
 import io.sector7.bailey.app.channel.ChannelPortRegistry;
+import io.sector7.bailey.app.web.CallbackNotifier;
 import io.sector7.bailey.core.domain.BotId;
 import io.sector7.bailey.core.domain.Contact;
 import io.sector7.bailey.core.domain.ContactRef;
@@ -40,6 +41,10 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 class ProcessBufferedTurnHandlerTest {
 
@@ -58,6 +63,9 @@ class ProcessBufferedTurnHandlerTest {
     private BotConfig botConfig;
     private ProcessBufferedTurnHandler handler;
     private Conversation conversation;
+    private final CallbackNotifier callbackNotifier = mock(CallbackNotifier.class);
+    private org.springframework.beans.factory.ObjectProvider<HandleInboundMessage> handleInboundMessageProvider;
+    private ChannelPortRegistry channelPortRegistry;
 
     @BeforeEach
     void setUp() {
@@ -68,7 +76,7 @@ class ProcessBufferedTurnHandlerTest {
                     public <T> T inTransaction(java.util.function.Supplier<T> work) {
                         return work.get();
                     }
-                }, clock), clock);
+                }, clock), clock, store);
 
         botConfig = BotConfig.builder()
                 .systemPrompt("prompt")
@@ -80,30 +88,29 @@ class ProcessBufferedTurnHandlerTest {
                 .guardrailLimits(new GuardrailLimits(3, 600, 0.6))
                 .build();
 
-        ChannelPortRegistry registry = new ChannelPortRegistry(List.of(channelPort));
-        org.springframework.beans.factory.ObjectProvider<HandleInboundMessage> provider =
-                new org.springframework.beans.factory.ObjectProvider<HandleInboundMessage>() {
-                    @Override
-                    public HandleInboundMessage getObject() {
-                        return handleInboundMessage;
-                    }
+        channelPortRegistry = new ChannelPortRegistry(List.of(channelPort));
+        handleInboundMessageProvider = new org.springframework.beans.factory.ObjectProvider<HandleInboundMessage>() {
+            @Override
+            public HandleInboundMessage getObject() {
+                return handleInboundMessage;
+            }
 
-                    @Override
-                    public HandleInboundMessage getObject(Object... args) {
-                        return handleInboundMessage;
-                    }
+            @Override
+            public HandleInboundMessage getObject(Object... args) {
+                return handleInboundMessage;
+            }
 
-                    @Override
-                    public HandleInboundMessage getIfAvailable() {
-                        return handleInboundMessage;
-                    }
+            @Override
+            public HandleInboundMessage getIfAvailable() {
+                return handleInboundMessage;
+            }
 
-                    @Override
-                    public HandleInboundMessage getIfUnique() {
-                        return handleInboundMessage;
-                    }
-                };
-        handler = new ProcessBufferedTurnHandler(store, provider, botConfig, registry);
+            @Override
+            public HandleInboundMessage getIfUnique() {
+                return handleInboundMessage;
+            }
+        };
+        handler = new ProcessBufferedTurnHandler(store, handleInboundMessageProvider, botConfig, channelPortRegistry, callbackNotifier);
 
         Contact contact = store.findOrCreateContact(botId, contactRef);
         conversation = store.findOrCreateConversation(botId, contact, source);
@@ -121,6 +128,33 @@ class ProcessBufferedTurnHandlerTest {
         RecordingChannelPort.SendCall call = channelPort.sendCalls().get(0);
         assertThat(call.to().externalId()).isEqualTo("5561999990000");
         assertThat(call.parts()).containsExactly(new ReplyPart.Text("Oi! Tudo sim."));
+    }
+
+    @Test
+    void dispatchesThroughTheCallbackNotifierInsteadOfTheChannelPortWhenAPendingCallbackUrlExists() {
+        store.appendMessage(conversation.id(), message("msg-1", "oi"), "trace-1");
+        store.savePendingCallbackUrl(conversation.id(), "https://n8n.cliente.com/webhook/bailey-callback");
+        llm.respondWith(new LlmResponse(List.of(new ReplyPart.Text("Oi! Tudo sim.")), List.of(), 0.9, null));
+
+        handler.handle(Map.of("conversationId", conversation.id().value().toString(), "botId", botId.value()));
+
+        assertThat(channelPort.sendCalls()).isEmpty();
+        verify(callbackNotifier).deliverComputedReply(
+                eq("https://n8n.cliente.com/webhook/bailey-callback"), eq("msg-1"), any());
+        assertThat(store.takePendingCallbackUrl(conversation.id())).isEmpty();
+    }
+
+    @Test
+    void throwsWhenAPendingCallbackUrlExistsButNoCallbackNotifierIsConfigured() {
+        ProcessBufferedTurnHandler handlerWithoutCallbackNotifier = new ProcessBufferedTurnHandler(
+                store, handleInboundMessageProvider, botConfig, channelPortRegistry, null);
+        store.appendMessage(conversation.id(), message("msg-1", "oi"), "trace-1");
+        store.savePendingCallbackUrl(conversation.id(), "https://n8n.cliente.com/webhook/bailey-callback");
+        llm.respondWith(new LlmResponse(List.of(new ReplyPart.Text("Oi! Tudo sim.")), List.of(), 0.9, null));
+
+        assertThatThrownBy(() -> handlerWithoutCallbackNotifier.handle(
+                Map.of("conversationId", conversation.id().value().toString(), "botId", botId.value())))
+                .isInstanceOf(IllegalStateException.class);
     }
 
     @Test

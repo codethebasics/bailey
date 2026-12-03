@@ -68,13 +68,34 @@ public final class CallbackNotifier {
 
         executor.execute(() -> {
             try {
-                Optional<OutboundReply> reply = handleInboundMessage.handle(message, traceId, config);
-                deliver(callbackUrl, message.id(), MessagesController.toResponseBody(reply));
+                Optional<OutboundReply> reply = handleInboundMessage.handle(message, traceId, config, true, callbackUrl);
+                // reply vazio aqui significa BlockSilently (nada a entregar, mesmo
+                // comportamento do modo sync) OU que a decisao foi Continue e o turno
+                // foi deferido pro Buffer - nesse segundo caso, handle() ja persistiu
+                // este callbackUrl (ConversationStore#savePendingCallbackUrl) e quem
+                // entrega de verdade, mais tarde, e ProcessBufferedTurnHandler via
+                // deliverComputedReply, nao aqui.
+                if (reply.isPresent()) {
+                    deliver(callbackUrl, message.id(), MessagesController.toResponseBody(reply));
+                }
             } catch (Exception e) {
                 log.error("Falha ao processar a mensagem {} para entrega via callback em {}: {}",
                         message.id(), callbackUrl, e.getMessage(), e);
             }
         });
+    }
+
+    /**
+     * Entrega uma resposta ja computada (feature/channel-brain-callback-mode,
+     * debounce no modo callback) - chamado por {@code ProcessBufferedTurnHandler}
+     * quando o turno combinado termina e a conversa tinha um
+     * {@code callback_url} pendente, sem rodar o pipeline de novo (ja rodou).
+     */
+    public void deliverComputedReply(String callbackUrl, String eventId, OutboundReply reply) {
+        Objects.requireNonNull(callbackUrl, "callbackUrl");
+        Objects.requireNonNull(eventId, "eventId");
+        Objects.requireNonNull(reply, "reply");
+        deliver(callbackUrl, eventId, MessagesController.toResponseBody(Optional.of(reply)));
     }
 
     private void deliver(String callbackUrl, String eventId, Map<String, Object> body) {
