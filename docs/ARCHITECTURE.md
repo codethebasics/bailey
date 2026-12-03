@@ -670,7 +670,7 @@ Sem Lombok: `record`s cobrem os casos de dados imutáveis.
 |---|---|---|---|
 | **M1 — Cérebro** | core, pipeline sem buffer, canal `http` (modo `sync`), LLM (1 provedor), memória de conversa, KB com pgvector em modo estrito, API keys, logs | Jobs de resgate n8n (substituir nós de IA frágeis) e bots onde o cliente já tem o canal | **Entregue** (tag `m1-cerebro`) |
 | **M2 — WhatsApp** | adaptadores Cloud API e Evolution, buffer/debounce real (Scheduler do db-scheduler), áudio e imagem (STT/Vision), janela de 24 h e templates | Bot de FAQ completo no WhatsApp, sem n8n | **Entregue** (tag `m2-whatsapp`) |
-| **M3 — Humano e eventos** | estados de conversa, handoff (webhook, whatsapp-notify, Chatwoot), horário de atendimento, outbox + webhooks de eventos, modo `callback` | Atendimento com transbordo e integração com CRM/planilha por eventos | Em aberto |
+| **M3 — Humano e eventos** | estados de conversa, handoff (webhook, whatsapp-notify, Chatwoot), horário de atendimento, outbox + webhooks de eventos, modo `callback` (com debounce) | Atendimento com transbordo e integração com CRM/planilha por eventos | **Entregue** (tag `m3-humano-eventos`) |
 | **M4 — Ações** | `http-tool`, ferramentas nativas, confirmação de ações sensíveis, segundo provedor de LLM com fallback | Agendamento, consulta de pedidos, qualificação de leads | Em aberto |
 | **M5 — Operação** | API de administração da KB, métricas, jobs de retenção/LGPD, alertas, compose de produção | Entrega profissional com manutenção mensal | Em aberto |
 
