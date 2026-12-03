@@ -241,7 +241,7 @@ há reentrega automática além disso.
 |---|---|---|
 | **HTTP genérico ("cérebro")** | ✅ Sempre disponível | `POST /v1/messages` (seção 3) — qualquer n8n, Make, CRM ou backend próprio. Único canal pensado para ser chamado por você. |
 | **WhatsApp Cloud API** (Meta oficial) | ✅ Produção, opcional | Webhook próprio (`/channels/...`, autenticado pela assinatura do Meta, não por API key). Liga com `WHATSAPP_ENABLED=true` + credenciais. |
-| **Evolution API** (WhatsApp self-hosted/Baileys) | ⚠️ Adaptador pronto, **não composto no app ainda** | Existe e tem teste de contrato (`EvolutionChannelAdapter`), prova que o núcleo aguenta um segundo provedor de WhatsApp sem mudar — mas falta a configuração Spring (`@Bean`, propriedades, rota) pra ligar de verdade numa instância. Não dá pra habilitar só por variável de ambiente hoje. |
+| **Evolution API** (WhatsApp self-hosted/Baileys) | ✅ Produção, opcional | Mesmo padrão do WhatsApp Cloud API acima. Liga com `EVOLUTION_ENABLED=true` + `EVOLUTION_INSTANCE_NAME`/`EVOLUTION_API_KEY`/`EVOLUTION_BASE_URL` (sua instância self-hosted). Suporta texto e mídia só quando a instância envia `base64` inline (`webhook.base64=true`); sem isso, mensagens de mídia falham ao chegar. |
 | **Transbordo de saída**: webhook genérico, WhatsApp-notify (avisa um número humano), Chatwoot | ✅ Um por instância, escolhido por config | Não é um "canal" de entrada — é só pra onde o Bailey avisa quando decide transferir. |
 
 **Resumindo a pergunta "somos agnósticos de cliente?"**: sim, pelo
