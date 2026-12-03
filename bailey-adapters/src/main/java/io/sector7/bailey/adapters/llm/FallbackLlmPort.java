@@ -1,5 +1,6 @@
 package io.sector7.bailey.adapters.llm;
 
+import io.sector7.bailey.core.domain.BotId;
 import io.sector7.bailey.core.port.AlertPort;
 import io.sector7.bailey.core.port.LlmPort;
 import io.sector7.bailey.core.port.LlmRequest;
@@ -30,12 +31,21 @@ public final class FallbackLlmPort implements LlmPort {
 
     private final LlmPort primary;
     private final LlmPort fallback;
+    private final BotId botId;
     private final @Nullable AlertPort alertPort;
 
-    /** @param alertPort {@code @Nullable} - sem AlertPort configurado na instância, o esgotamento dos dois provedores só é logado (ver catch abaixo). */
-    public FallbackLlmPort(LlmPort primary, LlmPort fallback, @Nullable AlertPort alertPort) {
+    /**
+     * @param botId identifica, na mensagem do alerta, qual instância/bot falhou -
+     *              {@code LlmRequest} não carrega isso (agnóstico de bot por
+     *              desenho); sem essa identificação, centralizar o alerta de
+     *              várias instâncias no mesmo canal (M6) não diria qual delas
+     *              disparou.
+     * @param alertPort {@code @Nullable} - sem AlertPort configurado na instância, o esgotamento dos dois provedores só é logado (ver catch abaixo).
+     */
+    public FallbackLlmPort(LlmPort primary, LlmPort fallback, BotId botId, @Nullable AlertPort alertPort) {
         this.primary = Objects.requireNonNull(primary, "primary");
         this.fallback = Objects.requireNonNull(fallback, "fallback");
+        this.botId = Objects.requireNonNull(botId, "botId");
         this.alertPort = alertPort;
     }
 
@@ -50,7 +60,8 @@ public final class FallbackLlmPort implements LlmPort {
             } catch (RuntimeException fallbackFailure) {
                 if (alertPort != null) {
                     alertPort.alert("LLM indisponível",
-                            "Provedor principal e fallback de LLM falharam. Principal: " + primaryFailure.getMessage()
+                            "Provedor principal e fallback de LLM falharam no bot " + botId.value()
+                                    + ". Principal: " + primaryFailure.getMessage()
                                     + " | Fallback: " + fallbackFailure.getMessage());
                 }
                 throw fallbackFailure;

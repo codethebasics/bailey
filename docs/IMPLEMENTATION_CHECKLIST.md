@@ -538,56 +538,53 @@ lê os eventos pendentes e entrega por HTTP a quem assinou.
 
 ---
 
-## M6 — Provisionamento automatizado (SaaS de agentes) — PROPOSTO, NÃO INICIADO
+## M6 — Provisionamento automatizado (SaaS de agentes)
 
 Decisão de arquitetura: ver `docs/adr/0011-saas-via-n-instancias-isoladas-nao-multi-tenant.md`.
 A Bailey continua um bot por instância — isto **não é** um checklist de
-multi-tenancy. É o que falta pra um painel externo conseguir
+multi-tenancy. É o que faltava pra um painel externo conseguir
 provisionar/reconfigurar instâncias da Bailey por automação, e pra um
 cliente conseguir instalar a mesma imagem isolada na própria máquina
-sem fricção. Nenhum item abaixo foi começado; marcar como `[x]` só
-quando implementado e testado, como nos marcos anteriores.
+sem fricção.
 
-- [ ] **Bootstrap de API key sem acesso direto ao banco.** Hoje a
-      primeira chave de uma instância nova só existe via `INSERT` manual
+- [x] **Bootstrap de API key sem acesso direto ao banco.** Hoje a
+      primeira chave de uma instância nova só existia via `INSERT` manual
       em `api_keys` — inviável pra um provisionamento automatizado.
-      Opção mais simples: uma variável de ambiente
-      (`BAILEY_BOOTSTRAP_API_KEY`) que, só se a tabela `api_keys`
-      estiver vazia no boot, insere uma chave com todos os escopos.
-      Idempotente (não repete em reinícios subsequentes).
-- [ ] **Oficializar "arquivo de config por agente" como unidade de
+      `ApiKeyBootstrap` (novo, `ApplicationRunner`): com
+      `bailey.security.bootstrap-api-key`/`BAILEY_SECURITY_BOOTSTRAP_API_KEY`
+      configurado e a tabela `api_keys` vazia no boot, insere uma chave
+      com todos os escopos. Idempotente (não repete em reinícios
+      subsequentes, não sobrescreve chaves já criadas por outro meio) —
+      `feature/app-api-key-bootstrap`.
+- [x] **Oficializar "arquivo de config por agente" como unidade de
       provisionamento.** `bailey.bot.tools.http[]` é uma lista indexada
       — já sabemos (ver Histórico de `feature/adapter-llm-tool-calling`)
       que bind por variável de ambiente isolada por campo é frágil.
-      Documentar e suportar oficialmente montar um `application.yml`
-      (ou `.properties`) completo por agente via volume/ConfigMap, em
-      vez de depender de env vars por campo pra configs com listas.
-- [ ] **Incluir `bot_id`/identificador da instância em todo alerta.**
-      `WebhookDeliveryJob` já inclui `bot_id` na mensagem;
-      `FallbackLlmPort` não inclui nenhum identificador. Se várias
-      instâncias apontarem pro mesmo canal de alerta (Telegram) pra
-      centralizar observabilidade, hoje não dá pra saber qual agente
-      disparou um alerta de LLM esgotado.
-- [ ] **Parametrizar portas do `docker-compose.yml`.** `8080:8080` e
-      `5432:5432` são fixos — subir duas instâncias no mesmo host
-      colide. Tornar configurável por variável de ambiente
-      (`${APP_PORT:-8080}:8080`), e documentar que múltiplas instâncias
-      em produção devem ficar atrás de um reverse proxy/ingress
-      (roteamento por subdomínio ou path por cliente), não expostas
-      direto por porta.
-- [ ] **Publicar a imagem Docker versionada num registry** (GHCR ou
-      equivalente), via CI. Hoje não existe pipeline nenhum
-      (`.github/workflows` não existe) — tanto o painel quanto um
-      cliente que queira self-host precisam clonar o repositório e
-      buildar localmente. Isso é o maior ponto de fricção pra "cliente
-      instala isolado na própria máquina" ser self-serve de verdade.
-- [ ] **Runbook de provisionamento de uma instância nova** (documentação,
-      não necessariamente código): ordem exata de passos — subir
-      Postgres, subir app (Flyway migra automaticamente), bootstrap da
-      API key, primeira chamada de smoke test. Hoje esse conhecimento
-      está espalhado entre `docker-compose.yml`, `.env.example` e a
-      cabeça de quem implementou — não está escrito em lugar nenhum
-      como sequência.
+      Documentado e suportado via `spring.config.additional-location`
+      (recurso nativo do Spring Boot, nenhum código novo) — exemplo
+      comentado em `docker-compose.yml`, passo a passo em
+      `docs/PROVISIONING_RUNBOOK.md`.
+- [x] **Incluir `bot_id`/identificador da instância em todo alerta.**
+      `WebhookDeliveryJob` já incluía `bot_id` na mensagem;
+      `FallbackLlmPort` não incluía nenhum identificador. Agora recebe
+      `BotId` no construtor e inclui na mensagem do alerta - necessário
+      pra centralizar o alerta de várias instâncias no mesmo canal
+      (Telegram) e ainda saber qual agente disparou.
+- [x] **Parametrizar portas do `docker-compose.yml`.** `8080:8080` e
+      `5432:5432` eram fixos — subir duas instâncias no mesmo host
+      colidia. Agora `${APP_PORT:-8080}:8080`/`${DB_PORT:-5432}:5432`;
+      comentário no compose documenta que múltiplas instâncias em
+      produção devem ficar atrás de um reverse proxy/ingress, não
+      expostas direto por porta.
+- [x] **Publicar a imagem Docker versionada num registry** (GHCR), via
+      CI (`.github/workflows/docker-publish.yml`, novo) - só publica
+      depois de `mvn verify` passar; tag `latest` só em tags de marco
+      (`m*-*`), `develop` em todo push nessa branch.
+- [x] **Runbook de provisionamento de uma instância nova**
+      (`docs/PROVISIONING_RUNBOOK.md`, novo): pré-requisitos, passo a
+      passo (config do agente, subir, confirmar bootstrap, smoke test),
+      decomissionamento, e as limitações conhecidas (sem hot-reload de
+      persona, sem automação de verdade — isso é o painel externo).
 
 **Fora de escopo deliberado deste marco** (ver ADR 0011): carregar bots
 de uma tabela em runtime, API de administração de bots dentro da
@@ -597,15 +594,17 @@ checklist.
 
 ---
 
-## Tags de entrega (marcos M1–M5)
+## Tags de entrega (marcos M1–M6)
 
 Uma tag só é criada quando um **marco inteiro do roadmap** (`AGENTS.md` —
-M1 Cérebro, M2 WhatsApp, M3 Humano e eventos, M4 Ações, M5 Operação) está
+M1 Cérebro, M2 WhatsApp, M3 Humano e eventos, M4 Ações, M5 Operação — ou,
+fora do roadmap original, M6 Provisionamento automatizado) está
 completo **e** demonstrável de ponta a ponta — não a cada feature/checklist
 item, e não só porque os testes automatizados passam. "Demonstrável" aqui
 significa: subir a aplicação (`docker compose` ou `spring-boot:run`) e
 exercitar o fluxo real do marco (ex., para M1: um `POST /v1/messages` real
-recebendo resposta do núcleo).
+recebendo resposta do núcleo; para M6: seguir `docs/PROVISIONING_RUNBOOK.md`
+de ponta a ponta numa instância nova).
 
 Critério objetivo para abrir uma tag:
 
@@ -625,7 +624,8 @@ git push origin m1-cerebro   # só se/quando houver remoto configurado
 ```
 
 Nome da tag: `m{N}-{slug-curto-do-marco}` (`m1-cerebro`, `m2-whatsapp`,
-`m3-humano-eventos`, `m4-acoes`, `m5-operacao`), tudo minúsculo, sem espaços.
+`m3-humano-eventos`, `m4-acoes`, `m5-operacao`, `m6-provisionamento`), tudo
+minúsculo, sem espaços.
 Não é necessário bump de versão no `pom.xml` (continua `0.0.1-SNAPSHOT`) só
 por causa da tag — isso é uma decisão separada, a tomar se/quando o projeto
 for publicado.
@@ -2932,6 +2932,48 @@ código sem depender da sessão de chat que o gerou.
     de token de canal expirado.
   - Tag `m5-operacao` criada sobre o `develop` pós-merge (ver "Tags de
     entrega" abaixo).
+
+### `feature/app-api-key-bootstrap` e commits diretos (M6 — provisionamento automatizado)
+
+- **Motivo:** decisão de arquitetura (ADR 0011) escolheu N instâncias
+  isoladas em vez de multi-tenancy — mas a Bailey ainda tinha vários
+  pontos de fricção pra isso ser provisionado por automação (painel) ou
+  instalado isolado por um cliente self-host, levantados numa revisão
+  do código real, não antecipados em nenhum marco anterior.
+- **Resolve:**
+  - `ApiKeyBootstrap` (novo, `bailey-app.security`, `ApplicationRunner`):
+    com `bailey.security.bootstrap-api-key` configurado e a tabela
+    `api_keys` vazia no boot, cria a primeira chave (todos os escopos)
+    - idempotente, não repete em reinícios nem sobrescreve chaves já
+    criadas por outro meio. Sem o valor configurado, no-op completo.
+  - `FallbackLlmPort` ganha um `BotId` obrigatório no construtor,
+    incluído na mensagem do alerta de esgotamento dos dois provedores -
+    sem isso, centralizar o alerta de várias instâncias no mesmo canal
+    Telegram não permitia saber qual agente disparou (`WebhookDeliveryJob`
+    já incluía `bot_id`, essa era a assimetria).
+  - `docker-compose.yml`: `DB_PORT`/`APP_PORT` parametrizados (eram
+    fixos, colidiam rodando duas instâncias no mesmo host); exemplo
+    comentado de volume + `SPRING_CONFIG_ADDITIONAL_LOCATION` pra
+    montar a persona/ferramentas de um agente como arquivo externo
+    (recurso nativo do Spring Boot - `bailey.bot.tools.http[]` sendo
+    uma lista indexada, já sabíamos que bind por env var isolada por
+    campo é frágil, ver Histórico de `feature/adapter-llm-tool-calling`).
+  - `.github/workflows/docker-publish.yml` (novo): publica
+    `ghcr.io/<owner>/bailey` só depois de `mvn verify` passar - `develop`
+    a cada push nessa branch, `latest` só em tags de marco (`m*-*`).
+    Resolve o maior ponto de fricção pra self-host: antes, tanto o
+    painel quanto um cliente precisavam clonar e buildar localmente.
+  - `docs/PROVISIONING_RUNBOOK.md` (novo): sequência documentada de
+    ponta a ponta pra provisionar uma instância - antes esse
+    conhecimento estava espalhado entre `docker-compose.yml`,
+    `.env.example` e a cabeça de quem implementou.
+  - Testes: `ApiKeyBootstrapTest` (Testcontainers Postgres real - insere
+    com chave configurada e tabela vazia, não insere com chave vazia,
+    não duplica com a tabela já populada); `FallbackLlmPortTest` ganha
+    assert de que a mensagem do alerta contém o `bot_id`.
+  - Tag `m6-provisionamento` criada sobre o `develop` pós-merge (ver
+    "Tags de entrega" abaixo) - fora do roadmap original do `AGENTS.md`,
+    mas segue o mesmo critério objetivo de entrega dos marcos anteriores.
 
 ---
 

@@ -1,9 +1,11 @@
 package io.sector7.bailey.app.config;
 
 import io.sector7.bailey.app.security.ApiKeyAuthenticationFilter;
+import io.sector7.bailey.app.security.ApiKeyBootstrap;
 import io.sector7.bailey.app.security.ApiKeyRepository;
 import io.sector7.bailey.app.security.RateLimitFilter;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -30,6 +32,19 @@ public class SecurityConfiguration {
     @Bean
     public ApiKeyRepository apiKeyRepository(JdbcClient jdbcClient) {
         return new ApiKeyRepository(jdbcClient);
+    }
+
+    /**
+     * M6 ("Provisionamento automatizado"): sem {@code bailey.security.bootstrap-api-key}
+     * configurado (padrão), não faz nada - nenhuma instância existente
+     * muda de comportamento. Pensado pra um painel/orquestrador
+     * provisionar uma instância nova e já saber qual chave usar, sem
+     * precisar de acesso direto ao banco.
+     */
+    @Bean
+    public ApiKeyBootstrap apiKeyBootstrap(JdbcClient jdbcClient, BotProperties botProperties,
+            @Value("${bailey.security.bootstrap-api-key:}") String bootstrapApiKey) {
+        return new ApiKeyBootstrap(jdbcClient, botProperties, bootstrapApiKey);
     }
 
     @Bean
