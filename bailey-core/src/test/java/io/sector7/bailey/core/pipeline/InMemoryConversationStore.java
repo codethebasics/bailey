@@ -37,6 +37,7 @@ final class InMemoryConversationStore implements ConversationStore {
     private final Map<ConversationId, SourceRef> sourceRefByConversation = new HashMap<>();
     private final Map<ConversationId, Integer> consumedCountByConversation = new HashMap<>();
     private final Map<ConversationId, HandoffTicket> handoffTicketByConversation = new HashMap<>();
+    private final Map<ConversationId, String> pendingCallbackUrlByConversation = new HashMap<>();
 
     @Override
     public Optional<OutboundReply> findIdempotentReply(BotId botId, SourceRef source, String messageId) {
@@ -132,6 +133,16 @@ final class InMemoryConversationStore implements ConversationStore {
     @Override
     public Optional<HandoffTicket> findHandoffTicket(ConversationId conversationId) {
         return Optional.ofNullable(handoffTicketByConversation.get(conversationId));
+    }
+
+    @Override
+    public void savePendingCallbackUrl(ConversationId conversationId, String callbackUrl) {
+        pendingCallbackUrlByConversation.put(conversationId, callbackUrl);
+    }
+
+    @Override
+    public Optional<String> takePendingCallbackUrl(ConversationId conversationId) {
+        return Optional.ofNullable(pendingCallbackUrlByConversation.remove(conversationId));
     }
 
     List<InboundMessage> messagesOf(ConversationId conversationId) {

@@ -73,7 +73,7 @@ class CallbackNotifierTest {
     void deliverAsyncRunsThePipelineAndPostsTheSignedReplyToTheCallbackUrl() {
         wireMock.stubFor(post(urlEqualTo("/hooks")).willReturn(aResponse().withStatus(200)));
         OutboundReply reply = new OutboundReply(ConversationId.newId(), List.of(new ReplyPart.Text("Atendemos sim!")), null, List.of());
-        when(handleInboundMessage.handle(eq(message), anyString(), eq(botConfig))).thenReturn(Optional.of(reply));
+        when(handleInboundMessage.handle(eq(message), anyString(), eq(botConfig), eq(true), anyString())).thenReturn(Optional.of(reply));
 
         notifier.deliverAsync(wireMock.baseUrl() + "/hooks", message, "trace-1", botConfig, handleInboundMessage);
 
@@ -88,20 +88,21 @@ class CallbackNotifierTest {
     }
 
     @Test
-    void deliverAsyncPostsAnEmptyReplyBodyWhenThePipelineBlocksSilently() {
+    void deliverAsyncDeliversNothingWhenThePipelineReturnsEmpty() {
+        // vazio aqui significa BlockSilently (nada a entregar) OU que o turno foi
+        // deferido pro Buffer (ProcessBufferedTurnHandler entrega mais tarde, nao
+        // deliverAsync) - nos dois casos, nenhum POST deve sair daqui.
         wireMock.stubFor(post(urlEqualTo("/hooks")).willReturn(aResponse().withStatus(200)));
-        when(handleInboundMessage.handle(eq(message), anyString(), eq(botConfig))).thenReturn(Optional.empty());
+        when(handleInboundMessage.handle(eq(message), anyString(), eq(botConfig), eq(true), anyString())).thenReturn(Optional.empty());
 
         notifier.deliverAsync(wireMock.baseUrl() + "/hooks", message, "trace-1", botConfig, handleInboundMessage);
 
-        wireMock.verify(postRequestedFor(urlEqualTo("/hooks"))
-                .withRequestBody(com.github.tomakehurst.wiremock.client.WireMock.equalToJson(
-                        "{\"conversation_id\":null,\"messages\":[],\"handoff\":null,\"events\":[]}")));
+        wireMock.verify(0, postRequestedFor(urlEqualTo("/hooks")));
     }
 
     @Test
     void deliverAsyncDoesNotPropagateExceptionsFromThePipeline() {
-        when(handleInboundMessage.handle(any(), anyString(), any())).thenThrow(new RuntimeException("falha no pipeline"));
+        when(handleInboundMessage.handle(any(), anyString(), any(), eq(true), anyString())).thenThrow(new RuntimeException("falha no pipeline"));
 
         notifier.deliverAsync("http://localhost:1/unreachable", message, "trace-1", botConfig, handleInboundMessage);
         // nao lanca - so loga; o executor sincrono (Runnable::run) deste teste garante
@@ -111,11 +112,24 @@ class CallbackNotifierTest {
     @Test
     void deliverAsyncDoesNotPropagateExceptionsFromAFailedHttpCall() {
         wireMock.stubFor(post(urlEqualTo("/hooks")).willReturn(aResponse().withStatus(500)));
-        when(handleInboundMessage.handle(eq(message), anyString(), eq(botConfig)))
+        when(handleInboundMessage.handle(eq(message), anyString(), eq(botConfig), eq(true), anyString()))
                 .thenReturn(Optional.of(new OutboundReply(ConversationId.newId(), List.of(), null, List.of())));
 
         notifier.deliverAsync(wireMock.baseUrl() + "/hooks", message, "trace-1", botConfig, handleInboundMessage);
         // nao lanca - so loga a falha de entrega.
+    }
+
+    @Test
+    void deliverComputedReplyPostsTheSignedReplyWithoutRunningThePipelineAgain() {
+        wireMock.stubFor(post(urlEqualTo("/hooks")).willReturn(aResponse().withStatus(200)));
+        OutboundReply reply = new OutboundReply(ConversationId.newId(), List.of(new ReplyPart.Text("Oi! Tudo sim.")), null, List.of());
+
+        notifier.deliverComputedReply(wireMock.baseUrl() + "/hooks", "msg-combined-1", reply);
+
+        wireMock.verify(postRequestedFor(urlEqualTo("/hooks"))
+                .withHeader("X-Bailey-Event-Id", equalTo("msg-combined-1"))
+                .withRequestBody(matchingJsonPath("$.messages[0].text", equalTo("Oi! Tudo sim."))));
+        org.mockito.Mockito.verifyNoInteractions(handleInboundMessage);
     }
 
     private static String expectedSignature(String body) {

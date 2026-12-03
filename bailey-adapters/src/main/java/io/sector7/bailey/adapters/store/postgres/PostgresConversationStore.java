@@ -273,6 +273,28 @@ public final class PostgresConversationStore implements ConversationStore {
                 .optional();
     }
 
+    @Override
+    public void savePendingCallbackUrl(ConversationId conversationId, String callbackUrl) {
+        jdbcClient.sql("UPDATE conversations SET pending_callback_url = :callbackUrl WHERE id = :id")
+                .param("callbackUrl", callbackUrl)
+                .param("id", conversationId.value())
+                .update();
+    }
+
+    @Override
+    public Optional<String> takePendingCallbackUrl(ConversationId conversationId) {
+        Optional<String> callbackUrl = jdbcClient.sql("SELECT pending_callback_url FROM conversations WHERE id = :id")
+                .param("id", conversationId.value())
+                .query(String.class)
+                .optional();
+        if (callbackUrl.isPresent()) {
+            jdbcClient.sql("UPDATE conversations SET pending_callback_url = NULL WHERE id = :id")
+                    .param("id", conversationId.value())
+                    .update();
+        }
+        return callbackUrl;
+    }
+
     /**
      * media.downloadAuthorization() nunca volta preenchido aqui - so o
      * media_url/media_mime_type sao persistidos (nao ha coluna para o

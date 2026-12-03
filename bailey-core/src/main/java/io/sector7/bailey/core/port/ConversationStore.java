@@ -77,4 +77,22 @@ public interface ConversationStore {
 
     /** Ticket do transbordo ativo desta conversa, se algum foi aberto. */
     Optional<HandoffTicket> findHandoffTicket(ConversationId conversationId);
+
+    /**
+     * Guarda o {@code callback_url} de uma requisicao {@code reply_mode=callback}
+     * cujo turno foi deferido pro Buffer/debounce (feature/channel-brain-callback-mode) -
+     * mesma lacuna de {@link #findPendingInboundMessages}: nada de
+     * {@code InboundMessage.metadata()} sobrevive a passagem pelo buffer, e
+     * o job que despacha o turno combinado (fora do core) precisa saber
+     * pra onde entregar quando a chamada HTTP original ja terminou ha
+     * muito tempo.
+     */
+    void savePendingCallbackUrl(ConversationId conversationId, String callbackUrl);
+
+    /**
+     * Le e limpa o {@code callback_url} pendente desta conversa, se algum
+     * foi guardado - leitura unica (quem chama consome, nao sobra pra uma
+     * proxima leitura acidental).
+     */
+    Optional<String> takePendingCallbackUrl(ConversationId conversationId);
 }

@@ -10,6 +10,7 @@ import io.sector7.bailey.core.domain.InboundMessage;
 import io.sector7.bailey.core.domain.MessageType;
 import io.sector7.bailey.core.domain.OutboundReply;
 import io.sector7.bailey.core.domain.ReplyPart;
+import io.sector7.bailey.core.port.ConversationStore;
 import io.sector7.bailey.core.port.LlmMessage;
 import io.sector7.bailey.core.port.LlmRole;
 import org.jspecify.annotations.Nullable;
@@ -41,13 +42,14 @@ public final class HandleInboundMessage {
     private final Guardrails guardrails;
     private final Dispatcher dispatcher;
     private final Clock clock;
+    private final ConversationStore store;
     private final @Nullable Buffer buffer;
     private final @Nullable Duration debounceWindow;
     private final @Nullable MediaProcessing media;
 
     public HandleInboundMessage(Ingest ingest, Policies policies, Agent agent, Guardrails guardrails,
-                                 Dispatcher dispatcher, Clock clock) {
-        this(ingest, policies, agent, guardrails, dispatcher, clock, null, null, null);
+                                 Dispatcher dispatcher, Clock clock, ConversationStore store) {
+        this(ingest, policies, agent, guardrails, dispatcher, clock, store, null, null, null);
     }
 
     /**
@@ -56,8 +58,9 @@ public final class HandleInboundMessage {
      * @param debounceWindow janela de debounce; {@code null} junto com {@code buffer == null}.
      */
     public HandleInboundMessage(Ingest ingest, Policies policies, Agent agent, Guardrails guardrails,
-                                 Dispatcher dispatcher, Clock clock, @Nullable Buffer buffer, @Nullable Duration debounceWindow) {
-        this(ingest, policies, agent, guardrails, dispatcher, clock, buffer, debounceWindow, null);
+                                 Dispatcher dispatcher, Clock clock, ConversationStore store,
+                                 @Nullable Buffer buffer, @Nullable Duration debounceWindow) {
+        this(ingest, policies, agent, guardrails, dispatcher, clock, store, buffer, debounceWindow, null);
     }
 
     /**
@@ -67,7 +70,8 @@ public final class HandleInboundMessage {
      *              deste parametro.
      */
     public HandleInboundMessage(Ingest ingest, Policies policies, Agent agent, Guardrails guardrails,
-                                 Dispatcher dispatcher, Clock clock, @Nullable Buffer buffer, @Nullable Duration debounceWindow,
+                                 Dispatcher dispatcher, Clock clock, ConversationStore store,
+                                 @Nullable Buffer buffer, @Nullable Duration debounceWindow,
                                  @Nullable MediaProcessing media) {
         this.ingest = Objects.requireNonNull(ingest, "ingest");
         this.policies = Objects.requireNonNull(policies, "policies");
@@ -75,6 +79,7 @@ public final class HandleInboundMessage {
         this.guardrails = Objects.requireNonNull(guardrails, "guardrails");
         this.dispatcher = Objects.requireNonNull(dispatcher, "dispatcher");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.store = Objects.requireNonNull(store, "store");
         this.buffer = buffer;
         this.debounceWindow = debounceWindow;
         this.media = media;
@@ -92,6 +97,22 @@ public final class HandleInboundMessage {
      *                         de qualquer forma - so a chamada ao LLM espera o lote.
      */
     public Optional<OutboundReply> handle(InboundMessage message, String traceId, BotConfig config, boolean bufferingEnabled) {
+        return handle(message, traceId, config, bufferingEnabled, null);
+    }
+
+    /**
+     * @param callbackUrl destino do {@code reply_mode: callback} (feature/channel-brain-callback-mode) -
+     *                     so usado se a decisao das Politicas for {@code Continue}
+     *                     e {@code bufferingEnabled} for verdadeiro: persistido via
+     *                     {@link ConversationStore#savePendingCallbackUrl} para o job
+     *                     de debounce (fora do core) entregar depois, porque nada de
+     *                     {@code InboundMessage.metadata()} sobrevive a passagem pelo
+     *                     buffer. O core nao interpreta o valor - so repassa, mesmo
+     *                     tratamento ja dado a {@code bufferingEnabled} (decidido por
+     *                     quem chama, nao pelo core).
+     */
+    public Optional<OutboundReply> handle(
+            InboundMessage message, String traceId, BotConfig config, boolean bufferingEnabled, @Nullable String callbackUrl) {
         Objects.requireNonNull(message, "message");
         Objects.requireNonNull(traceId, "traceId");
         Objects.requireNonNull(config, "config");
@@ -127,17 +148,20 @@ public final class HandleInboundMessage {
                     resolvedMessage, conversation, List.of(new ReplyPart.Text(TRANSBORDO_ACK)),
                     new HandoffDecision(requestHandoff.reason(), requestHandoff.summary(), null), List.of()));
             case PolicyDecision.Continue ignored -> bufferingEnabled
-                    ? deferToBuffer(conversation)
+                    ? deferToBuffer(conversation, callbackUrl)
                     : Optional.of(runAgent(resolvedMessage, conversation, config, 0));
         };
     }
 
-    private Optional<OutboundReply> deferToBuffer(Conversation conversation) {
+    private Optional<OutboundReply> deferToBuffer(Conversation conversation, @Nullable String callbackUrl) {
         if (buffer == null || debounceWindow == null) {
             throw new IllegalStateException(
                     "handle(..., bufferingEnabled=true) exige um Buffer - construa HandleInboundMessage com o construtor que recebe Buffer/Duration");
         }
         buffer.schedule(conversation, clock.instant(), debounceWindow);
+        if (callbackUrl != null) {
+            store.savePendingCallbackUrl(conversation.id(), callbackUrl);
+        }
         return Optional.empty();
     }
 

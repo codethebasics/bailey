@@ -285,9 +285,15 @@ lê os eventos pendentes e entrega por HTTP a quem assinou.
       livre, não um enum) — `feature/channel-handoff-api`
 - [x] Modo `callback` do canal cérebro: `reply_mode: callback` responde
       `202` imediato e entrega a resposta depois via `POST` assinado para
-      `callback_url` (por requisição, não `BotConfig` — contrato não
-      documentado em `ARCHITECTURE.md`, decidido ao implementar; ver
+      `callback_url` (por requisição, não `BotConfig` — detalhes como
+      segredo por instância e ausência de retentativa não estavam
+      documentados em `ARCHITECTURE.md`, decididos ao implementar; ver
       Histórico) — `feature/channel-brain-callback-mode`
+- [x] Debounce de verdade no modo `callback` (ARCHITECTURE.md seção 9 já
+      prometia "Debounce disponível", mas `deliverAsync` chamava o
+      pipeline sempre com `bufferingEnabled=false` — divergência
+      descoberta e corrigida; ver Histórico) — addendum de
+      `feature/channel-brain-callback-mode`
 
 ## 15. Entrega do marco M3 (Humano e eventos)
 
@@ -1964,14 +1970,17 @@ código sem depender da sessão de chat que o gerou.
 
 - **Motivo:** fecha a seção 14 do M3 — `reply_mode: callback` ainda
   respondia `501` desde M1 (`MessagesController` só suportava `sync`).
-- **Descoberta ao pesquisar antes de implementar**: `ARCHITECTURE.md`
-  **não documenta o contrato do modo callback em lugar nenhum** — nem o
-  formato de `callback_url`, nem o esquema de assinatura, nem onde o
-  segredo vem de (confirmado por busca textual no arquivo inteiro,
-  case-insensitive). Diferente da pesquisa de contratos de terceiros
-  (Evolution API, Chatwoot), aqui não há nada para pesquisar — é a
-  própria API do Bailey, meu desenho. Decisões tomadas, documentadas
-  aqui por não estarem em nenhum outro lugar:
+- **Correção (pós-merge):** a afirmação original aqui — de que
+  `ARCHITECTURE.md` "não documenta o contrato do modo callback em lugar
+  nenhum" — estava **errada**: a seção 9 já tem a linha `"callback" —
+  devolve 202 imediatamente e envia o OutboundReply para callback_url
+  (assinado com HMAC). Debounce disponível.`. O erro veio de uma busca
+  textual que (por engano) não encontrou essas ocorrências na primeira
+  tentativa. O que de fato não estava documentado em lugar nenhum — e
+  continua sendo decisão só registrada aqui — são os detalhes abaixo:
+  segredo por instância vs. por assinatura, `callback_url` por
+  requisição, e ausência de retentativa. Pesquisando essas decisões
+  (não o contrato em si, que já existia):
   - `callback_url` vem **por requisição** (campo no envelope de
     `POST /v1/messages`), não do `BotConfig` — cada chamada pode
     calar para um destino diferente (ex. múltiplos workflows n8n),
@@ -2050,6 +2059,71 @@ código sem depender da sessão de chat que o gerou.
     estão completas: núcleo, adapters de transbordo, eventos de
     integração, API manual, modo callback e a prova de que tudo isso
     funciona junto.
+
+### Addendum: debounce de verdade no modo `callback` (M3, pós-merge de `feature/channel-brain-callback-mode`)
+
+- **Motivo:** ao revisar a entrada de Histórico acima para corrigir a
+  afirmação errada sobre `ARCHITECTURE.md` não documentar o contrato do
+  modo callback, apareceu uma divergência real: a seção 9 do
+  `ARCHITECTURE.md` já promete `"callback" — ... Debounce disponível.`,
+  mas `CallbackNotifier.deliverAsync` chamava
+  `HandleInboundMessage.handle(message, traceId, config)` — a sobrecarga
+  de 3 argumentos, sem `bufferingEnabled` — então uma decisão `Continue`
+  sempre rodava o agente na hora, nunca esperava o Buffer combinar
+  mensagens próximas. Opções levantadas (implementar de verdade,
+  corrigir só a documentação, ou decidir depois); escolhido implementar
+  de verdade.
+- **Lacuna arquitetural descoberta ao investigar**: `InboundMessage.metadata()`
+  (e por tabela `reply_mode`/`callback_url`) não sobrevive à passagem
+  pelo buffer/debounce — `PostgresConversationStore.appendMessage()` nunca
+  persiste metadata, e `mapPendingMessage()` reconstrói as mensagens
+  pendentes com metadata vazia (`Map.of()`). Por isso não bastava só
+  passar `bufferingEnabled=true`: era preciso um jeito específico de
+  lembrar o `callback_url` através da fronteira do buffer.
+- **Resolve:**
+  - `conversations.pending_callback_url` (`V10__conversations_pending_callback_url.sql`):
+    coluna dedicada na própria linha da conversa — mesmo padrão de
+    `V6__conversations_source_and_outbound_tracking.sql` (contexto extra
+    lido/limpo pelo handler do job), não uma solução genérica de
+    metadata (que exigiria resolver a lacuna acima para todo tipo de
+    metadata, fora do escopo deste addendum).
+  - `ConversationStore` ganha `savePendingCallbackUrl`/`takePendingCallbackUrl`
+    (ler-e-limpar uma única vez), implementado em `InMemoryConversationStore`
+    (core, fakes locais), `FakeConversationStore` (`bailey-test-support`) e
+    `PostgresConversationStore` — este último via SELECT seguido de UPDATE
+    (não um `UPDATE ... RETURNING` atômico: essa forma devolvia vazio
+    mesmo logo depois de salvar, causa não totalmente diagnosticada;
+    abandonada pela alternativa mais simples que funciona).
+  - `HandleInboundMessage.handle(...)` ganha uma sobrecarga de 5
+    argumentos com `@Nullable String callbackUrl` — só usado se a decisão
+    for `Continue` e `bufferingEnabled` for verdadeiro; persistido via
+    `ConversationStore#savePendingCallbackUrl` antes de agendar o Buffer.
+    Núcleo não interpreta o valor, só repassa (mesmo tratamento já dado a
+    `bufferingEnabled`, AGENTS.md regra 3).
+  - `CallbackNotifier.deliverAsync` agora chama a sobrecarga de 5
+    argumentos com `bufferingEnabled=true`; só entrega quando o `Optional`
+    volta presente (vazio passa a significar, legitimamente, "bloqueado
+    em silêncio" OU "deferido pro Buffer" — os dois sem nada a entregar
+    aqui). Novo método `deliverComputedReply(callbackUrl, eventId, reply)`
+    entrega uma resposta já computada, sem rodar o pipeline de novo.
+  - `ProcessBufferedTurnHandler.dispatch(...)`: antes de cair no
+    `ChannelPort.send()` de sempre, consulta
+    `takePendingCallbackUrl` — se houver um pendente, despacha via
+    `CallbackNotifier.deliverComputedReply` em vez do canal de origem
+    (lança `IllegalStateException` se não houver `CallbackNotifier`
+    configurado, mesmo padrão de falha explícita já usado no projeto).
+  - `CallbackModeEndToEndTest` ganha
+    `twoQuickCallbackMessagesAreCombinedByDebounceAndDeliveredOnceViaTheCallbackUrl`:
+    duas mensagens via `POST /v1/messages` com `reply_mode=callback` e
+    texto neutro (sem keyword de transbordo) não geram entrega na hora;
+    o Scheduler real combina as duas num único turno e entrega **uma**
+    única resposta assinada pro `callback_url` — a prova de ponta a
+    ponta que faltava.
+  - Testes unitários em toda camada tocada (`HandleInboundMessageTest`,
+    `PostgresConversationStoreTest`, `FakeConversationStoreTest`,
+    `CallbackNotifierTest`, `ProcessBufferedTurnHandlerTest`) cobrindo
+    o caminho novo e o caso de erro (callback pendente sem
+    `CallbackNotifier` configurado).
 
 ---
 

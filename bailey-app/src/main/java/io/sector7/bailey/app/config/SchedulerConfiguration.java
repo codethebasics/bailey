@@ -12,6 +12,7 @@ import io.sector7.bailey.adapters.scheduler.dbscheduler.DbSchedulerJobScheduler;
 import io.sector7.bailey.app.channel.ChannelPortRegistry;
 import io.sector7.bailey.app.scheduler.ProcessBufferedTurnHandler;
 import io.sector7.bailey.app.scheduler.ReleaseHandoffTimeoutHandler;
+import io.sector7.bailey.app.web.CallbackNotifier;
 import io.sector7.bailey.core.pipeline.BotConfig;
 import io.sector7.bailey.core.pipeline.Buffer;
 import io.sector7.bailey.core.pipeline.HandleInboundMessage;
@@ -19,6 +20,7 @@ import io.sector7.bailey.core.pipeline.HandoffTimeout;
 import io.sector7.bailey.core.pipeline.ReleaseHandoff;
 import io.sector7.bailey.core.port.ConversationStore;
 import io.sector7.bailey.core.port.JobScheduler;
+import org.jspecify.annotations.Nullable;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -75,8 +77,8 @@ public class SchedulerConfiguration {
     public ProcessBufferedTurnHandler processBufferedTurnHandler(
             ConversationStore conversationStore,
             org.springframework.beans.factory.ObjectProvider<HandleInboundMessage> handleInboundMessage,
-            BotConfig botConfig, ChannelPortRegistry channelPorts) {
-        return new ProcessBufferedTurnHandler(conversationStore, handleInboundMessage, botConfig, channelPorts);
+            BotConfig botConfig, ChannelPortRegistry channelPorts, @Nullable CallbackNotifier callbackNotifier) {
+        return new ProcessBufferedTurnHandler(conversationStore, handleInboundMessage, botConfig, channelPorts, callbackNotifier);
     }
 
     @Bean

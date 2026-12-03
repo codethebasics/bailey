@@ -1,6 +1,7 @@
 package io.sector7.bailey.app.scheduler;
 
 import io.sector7.bailey.app.channel.ChannelPortRegistry;
+import io.sector7.bailey.app.web.CallbackNotifier;
 import io.sector7.bailey.core.domain.Contact;
 import io.sector7.bailey.core.domain.ContactRef;
 import io.sector7.bailey.core.domain.Conversation;
@@ -13,11 +14,13 @@ import io.sector7.bailey.core.pipeline.HandleInboundMessage;
 import io.sector7.bailey.core.port.ChannelPort;
 import io.sector7.bailey.core.port.ConversationStore;
 import io.sector7.bailey.core.port.SendContext;
+import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -46,14 +49,26 @@ public final class ProcessBufferedTurnHandler {
     private final ObjectProvider<HandleInboundMessage> handleInboundMessage;
     private final BotConfig botConfig;
     private final ChannelPortRegistry channelPorts;
+    private final @Nullable CallbackNotifier callbackNotifier;
 
+    /**
+     * @param callbackNotifier {@code @Nullable} (mesmo padrao do bean em
+     *                         {@code ChannelConfiguration}): so precisa existir se
+     *                         alguma conversa de fato tiver um
+     *                         {@code pending_callback_url} - o que so acontece se
+     *                         reply_mode=callback foi usado, e isso ja exige o
+     *                         segredo configurado (sem ele, MessagesController
+     *                         nunca chega a persistir um callback_url pendente).
+     */
     public ProcessBufferedTurnHandler(ConversationStore conversationStore,
                                        ObjectProvider<HandleInboundMessage> handleInboundMessage,
-                                       BotConfig botConfig, ChannelPortRegistry channelPorts) {
+                                       BotConfig botConfig, ChannelPortRegistry channelPorts,
+                                       @Nullable CallbackNotifier callbackNotifier) {
         this.conversationStore = Objects.requireNonNull(conversationStore, "conversationStore");
         this.handleInboundMessage = Objects.requireNonNull(handleInboundMessage, "handleInboundMessage");
         this.botConfig = Objects.requireNonNull(botConfig, "botConfig");
         this.channelPorts = Objects.requireNonNull(channelPorts, "channelPorts");
+        this.callbackNotifier = callbackNotifier;
     }
 
     public void handle(Map<String, Object> payload) {
@@ -75,6 +90,17 @@ public final class ProcessBufferedTurnHandler {
     }
 
     private void dispatch(Conversation conversation, List<InboundMessage> pending, OutboundReply reply) {
+        Optional<String> pendingCallbackUrl = conversationStore.takePendingCallbackUrl(conversation.id());
+        if (pendingCallbackUrl.isPresent()) {
+            if (callbackNotifier == null) {
+                throw new IllegalStateException("Ha um callback_url pendente para " + conversation.id()
+                        + " mas CallbackNotifier nao esta configurado nesta instancia");
+            }
+            String eventId = pending.get(pending.size() - 1).id();
+            callbackNotifier.deliverComputedReply(pendingCallbackUrl.get(), eventId, reply);
+            return;
+        }
+
         SourceRef source = conversationStore.findSourceRef(conversation.id())
                 .orElseThrow(() -> new IllegalStateException("SourceRef nao encontrado para " + conversation.id()));
         ChannelPort channelPort = channelPorts.find(source.kind())

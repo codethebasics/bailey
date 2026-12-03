@@ -54,7 +54,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.flyway.enabled=true",
         "bailey.bot.knowledge.strict=false",
         "bailey.bot.handoff-keywords[0]=atendente",
-        "bailey.channel.callback.secret=segredo-e2e"
+        "bailey.channel.callback.secret=segredo-e2e",
+        "bailey.pipeline.debounce-window=PT1S"
 })
 class CallbackModeEndToEndTest {
 
@@ -94,7 +95,8 @@ class CallbackModeEndToEndTest {
 
         try (Connection conn = dataSource.getConnection();
              PreparedStatement insertKey = conn.prepareStatement(
-                     "INSERT INTO api_keys (id, name, key_hash, scopes, bot_ids) VALUES (?, 'chave-e2e', ?, ?, ?)")) {
+                     "INSERT INTO api_keys (id, name, key_hash, scopes, bot_ids) VALUES (?, 'chave-e2e', ?, ?, ?) "
+                             + "ON CONFLICT (key_hash) DO NOTHING")) {
             insertKey.setObject(1, UUID.randomUUID());
             insertKey.setString(2, ApiKeyHasher.hash(RAW_API_KEY));
             insertKey.setArray(3, conn.createArrayOf("text", new String[] {"messages:write"}));
@@ -132,6 +134,52 @@ class CallbackModeEndToEndTest {
         wireMock.verify(postRequestedFor(urlEqualTo("/callback"))
                 .withHeader("X-Bailey-Event-Id", com.github.tomakehurst.wiremock.client.WireMock.equalTo("msg-cb-e2e-1"))
                 .withRequestBody(matchingJsonPath("$.handoff.reason", com.github.tomakehurst.wiremock.client.WireMock.equalTo("USER_REQUEST"))));
+    }
+
+    /**
+     * Prova o debounce de verdade no modo callback (feature/channel-brain-callback-mode,
+     * addendum pos-merge): duas mensagens rapidas sem keyword de transbordo caem
+     * em Continue + bufferingEnabled=true (CallbackNotifier#deliverAsync), entao
+     * nenhuma delas e entregue na hora - o Scheduler real combina as duas num
+     * unico turno (ProcessBufferedTurnHandler) e entrega UMA unica resposta
+     * assinada pro callback_url guardado em pending_callback_url.
+     */
+    @Test
+    void twoQuickCallbackMessagesAreCombinedByDebounceAndDeliveredOnceViaTheCallbackUrl() throws Exception {
+        sendCallbackMessage("msg-cb-e2e-2", "oi");
+        sendCallbackMessage("msg-cb-e2e-3", "tudo bem?");
+
+        awaitUntil(() -> !wireMock.findAll(postRequestedFor(urlEqualTo("/callback"))).isEmpty(), Duration.ofSeconds(15));
+
+        // tempo extra pra garantir que so uma entrega aconteceu (nao uma por mensagem)
+        Thread.sleep(500);
+        assertThat(wireMock.findAll(postRequestedFor(urlEqualTo("/callback")))).hasSize(1);
+        wireMock.verify(postRequestedFor(urlEqualTo("/callback"))
+                .withHeader("X-Bailey-Event-Id", com.github.tomakehurst.wiremock.client.WireMock.equalTo("msg-cb-e2e-3"))
+                .withRequestBody(matchingJsonPath("$.messages[0].text", com.github.tomakehurst.wiremock.client.WireMock.equalTo("ok"))));
+    }
+
+    private void sendCallbackMessage(String id, String text) throws Exception {
+        // contato dedicado (5561999990001), diferente do usado pelo teste de
+        // transbordo acima (5561999990000) - a mesma conversa ja estaria em
+        // HANDOFF_PENDING depois daquele teste (mesmo Postgres do Testcontainer
+        // compartilhado pela classe), o que mudaria o caminho percorrido aqui.
+        String body = """
+                {
+                  "bot_id": "exemplo",
+                  "reply_mode": "callback",
+                  "callback_url": "%s/callback",
+                  "contact": { "external_id": "5561999990001", "name": "Bia" },
+                  "message": { "id": "%s", "type": "text", "text": "%s", "timestamp": "%s" }
+                }
+                """.formatted(wireMock.baseUrl(), id, text, Instant.now());
+
+        mockMvc.perform(post("/v1/messages")
+                        .header("Authorization", "Bearer " + RAW_API_KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.status").value("accepted"));
     }
 
     private static void awaitUntil(BooleanSupplier condition, Duration timeout) throws InterruptedException {
