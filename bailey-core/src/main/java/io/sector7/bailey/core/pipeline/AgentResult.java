@@ -1,5 +1,6 @@
 package io.sector7.bailey.core.pipeline;
 
+import io.sector7.bailey.core.domain.DomainEvent;
 import io.sector7.bailey.core.domain.HandoffDecision;
 import io.sector7.bailey.core.domain.ReplyPart;
 import io.sector7.bailey.core.port.ToolCallRequest;
@@ -17,12 +18,18 @@ public sealed interface AgentResult {
      *                              (feature/pipeline-tool-confirmation, M4); quem
      *                              chama decide o que fazer com elas (HandleInboundMessage
      *                              guarda a ultima via ConversationStore#savePendingToolCall).
+     * @param events               eventos reportados por ferramentas executadas
+     *                              automaticamente durante este turno
+     *                              (ToolResult#events, feature/adapter-http-tool) -
+     *                              quem chama repassa pro Dispatcher junto com os
+     *                              outros eventos do turno, mesma transacao.
      */
     record Responded(List<ReplyPart> messages, double confidence, @Nullable HandoffDecision handoff,
-                      List<ToolCallRequest> pendingConfirmations) implements AgentResult {
+                      List<ToolCallRequest> pendingConfirmations, List<DomainEvent> events) implements AgentResult {
 
         public Responded {
             pendingConfirmations = List.copyOf(pendingConfirmations);
+            events = List.copyOf(events);
         }
     }
 

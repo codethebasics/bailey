@@ -15,7 +15,7 @@ class GuardrailsTest {
     private final GuardrailLimits limits = new GuardrailLimits(3, 20, 0.6);
 
     private AgentResult.Responded responded(List<ReplyPart> messages, double confidence) {
-        return new AgentResult.Responded(messages, confidence, null, List.of());
+        return new AgentResult.Responded(messages, confidence, null, List.of(), List.of());
     }
 
     @Test

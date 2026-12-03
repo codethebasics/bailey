@@ -110,6 +110,21 @@ class AgentTest {
     }
 
     @Test
+    void executingAToolThatReportsEventsExposesThemOnTheResponse() {
+        knowledge.withChunks(List.of(new KnowledgeChunk("doc-1", "info", 0.9, Map.of())));
+        io.sector7.bailey.core.domain.DomainEvent leadQualified = new io.sector7.bailey.core.domain.DomainEvent(
+                java.util.UUID.randomUUID(), "lead.qualified", java.time.Instant.now(), botId, conversationId, Map.of());
+        StubTool tool = new StubTool("collect_lead", false, List.of(leadQualified));
+        llm.willReturn(
+                new LlmResponse(List.of(), List.of(new ToolCallRequest("collect_lead", "{}")), 0.5, null),
+                new LlmResponse(List.of(new ReplyPart.Text("Obrigado pelos dados!")), List.of(), 0.9, null));
+
+        AgentResult result = agent.generate(baseRequest().tools(List.of(tool)).build());
+
+        assertThat(((AgentResult.Responded) result).events()).containsExactly(leadQualified);
+    }
+
+    @Test
     void stopsTheToolLoopAtMaxIterations() {
         knowledge.withChunks(List.of(new KnowledgeChunk("doc-1", "info", 0.9, Map.of())));
         StubTool tool = new StubTool("loop_tool", false);
