@@ -180,7 +180,7 @@ public final class HandleInboundMessage {
         AgentRequest request = buildAgentRequest(message, conversation, config, false,
                 List.of(new LlmMessage(LlmRole.TOOL, result.outputJson())));
         AgentResult agentResult = agent.generate(request);
-        return handleAgentResult(agentResult, message, conversation, config, 0);
+        return handleAgentResult(agentResult, message, conversation, config, 0, result.events());
     }
 
     private static Optional<ToolPort> findTool(List<ToolPort> tools, String name) {
@@ -251,19 +251,35 @@ public final class HandleInboundMessage {
     }
 
     private OutboundReply runAgent(InboundMessage message, Conversation conversation, BotConfig config, int retryCount) {
-        AgentRequest request = buildAgentRequest(message, conversation, config, retryCount > 0, List.of());
-        AgentResult result = agent.generate(request);
-        return handleAgentResult(result, message, conversation, config, retryCount);
+        return runAgent(message, conversation, config, retryCount, List.of());
     }
 
-    private OutboundReply handleAgentResult(
-            AgentResult result, InboundMessage message, Conversation conversation, BotConfig config, int retryCount) {
+    private OutboundReply runAgent(InboundMessage message, Conversation conversation, BotConfig config,
+                                    int retryCount, List<DomainEvent> extraEvents) {
+        AgentRequest request = buildAgentRequest(message, conversation, config, retryCount > 0, List.of());
+        AgentResult result = agent.generate(request);
+        return handleAgentResult(result, message, conversation, config, retryCount, extraEvents);
+    }
+
+    /**
+     * @param extraEvents eventos reportados por uma ferramenta executada fora do
+     *                     loop do {@link Agent} (feature/adapter-http-tool) - hoje
+     *                     so acontece em {@link #executeConfirmedTool}, onde a
+     *                     ferramenta confirmada roda antes desta chamada, nao
+     *                     dentro dela. Repassado adiante numa retentativa de
+     *                     guardrails pra nao perder o evento so porque a primeira
+     *                     resposta foi rejeitada.
+     */
+    private OutboundReply handleAgentResult(AgentResult result, InboundMessage message, Conversation conversation,
+                                             BotConfig config, int retryCount, List<DomainEvent> extraEvents) {
         if (result instanceof AgentResult.KnowledgeMiss miss) {
             DomainEvent kbMiss = new DomainEvent(UUID.randomUUID(), "kb.miss", clock.instant(),
                     message.botId(), conversation.id(), Map.of("question", miss.question()));
             HandoffDecision handoff = new HandoffDecision(
                     HandoffReason.KB_MISS, "Sem evidencia na base para: " + miss.question(), null);
-            return dispatchReply(message, conversation, List.of(new ReplyPart.Text(NAO_SEI_MESSAGE)), handoff, List.of(kbMiss));
+            List<DomainEvent> events = new ArrayList<>(extraEvents);
+            events.add(kbMiss);
+            return dispatchReply(message, conversation, List.of(new ReplyPart.Text(NAO_SEI_MESSAGE)), handoff, events);
         }
 
         AgentResult.Responded responded = (AgentResult.Responded) result;
@@ -274,17 +290,19 @@ public final class HandleInboundMessage {
         GuardrailResult guardrailResult = guardrails.evaluate(responded, config.strictKnowledge(), config.guardrailLimits());
 
         if (guardrailResult instanceof GuardrailResult.Approved approved) {
-            return dispatchReply(message, conversation, approved.messages(), responded.handoff(), List.of());
+            List<DomainEvent> events = new ArrayList<>(extraEvents);
+            events.addAll(responded.events());
+            return dispatchReply(message, conversation, approved.messages(), responded.handoff(), events);
         }
 
         GuardrailResult.Rejected rejected = (GuardrailResult.Rejected) guardrailResult;
         if (retryCount == 0) {
-            return runAgent(message, conversation, config, retryCount + 1);
+            return runAgent(message, conversation, config, retryCount + 1, extraEvents);
         }
 
         HandoffDecision fallbackHandoff = new HandoffDecision(
                 HandoffReason.POLICY, "Guardrails rejeitou a resposta duas vezes: " + rejected.reason(), null);
-        return dispatchReply(message, conversation, List.of(new ReplyPart.Text(SAFE_FALLBACK_MESSAGE)), fallbackHandoff, List.of());
+        return dispatchReply(message, conversation, List.of(new ReplyPart.Text(SAFE_FALLBACK_MESSAGE)), fallbackHandoff, extraEvents);
     }
 
     private OutboundReply dispatchReply(

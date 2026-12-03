@@ -361,17 +361,33 @@ lê os eventos pendentes e entrega por HTTP a quem assinou.
 
 ## 18. M4 — Adapters: `http-tool` e ferramentas nativas
 
-- [ ] `HttpToolPort` (genérica, `bailey-adapters`): configurada só por
-      dados (nome, descrição, JSON Schema de entrada, URL, método,
-      headers com segredo por referência, timeout, `requiresConfirmation`);
-      `RestClient` com timeout/retry (Resilience4j, ARCHITECTURE.md seção
-      13) — `feature/adapter-http-tool`
-- [ ] Ferramentas nativas (core, `ToolPort`): `collect_lead` (emite
-      `lead.qualified`), `schedule_followup` — `request_handoff` native
-      tool fica de fora por já existir um caminho determinístico
-      equivalente (`PolicyDecision.RequestHandoff`/palavra-chave); avaliar
-      se vale a pena só se um caso real pedir o Agente decidir o
-      transbordo por conta própria — `feature/pipeline-native-tools`
+- [x] `HttpToolPort` (genérica, `bailey-adapters/tools/http`): configurada
+      só por dados (nome, descrição, JSON Schema de entrada, URL, método,
+      headers já resolvidos, `requiresConfirmation`) — segredo por
+      referência e timeout por ferramenta ficam por conta de quem compõe
+      (`bailey-app`, seção 20: resolve `secret_ref` e injeta um
+      `RestClient` já configurado com o timeout certo, não é
+      responsabilidade do adapter). Falhas (5xx, host fora do ar) voltam
+      como `ToolResult(success=false, ...)`, não uma exceção — ao
+      contrário de `WebhookHandoffPort`/`WebhookDeliveryJob`, roda dentro
+      do loop do `Agent`, sem rede de segurança de transação/retentativa
+      — `feature/adapter-http-tool`
+- [x] Ferramenta nativa `collect_lead` (`bailey-adapters/tools/builtin`):
+      não é sensível (`requiresConfirmation() == false` — só registra,
+      sem efeito no mundo real do cliente); reporta `lead.qualified` via
+      `ToolResult#events()` (novo campo, feature/adapter-http-tool) em
+      vez de publicar direto — preserva a garantia de "outbox na mesma
+      transação do turno" (`Dispatcher`), já que o adapter não tem
+      `EventPublisher`/`TransactionRunner` — mesma branch acima
+      - **Adiado, fora desta branch**: `schedule_followup` — exigiria um
+        handler de job dedicado (o que acontece quando o job dispara:
+        reengajar o contato por qual canal?) e uma decisão de produto
+        sobre o fluxo de reengajamento que nenhum caso real concreto
+        pediu ainda; desproporcional para "só mais uma ferramenta
+        nativa". `request_handoff` nativa tampouco entra: já existe
+        `PolicyDecision.RequestHandoff`/palavra-chave determinístico
+        equivalente; só vale revisitar se um caso real pedir o Agente
+        decidir o transbordo por conta própria.
 
 ## 19. M4 — Adapters: segundo provedor de LLM com fallback
 
@@ -2325,6 +2341,50 @@ código sem depender da sessão de chat que o gerou.
     `theOutputSchemaDeclaresAdditionalPropertiesFalseOnEveryObjectNode`
     (recursivo sobre o schema inteiro) cobre o node novo sem precisar de
     alteração.
+
+### `feature/adapter-http-tool` (M4, seção 18 — `http-tool` genérica e `collect_lead`)
+
+- **Motivo:** fecha a primeira metade da seção 18 do M4 — o modo cérebro
+  só tinha o loop de ferramentas ativado (seção 17); faltava uma
+  ferramenta de verdade pra chamar.
+- **Descoberta ao implementar `collect_lead`**: `ToolResult` não tinha
+  como uma ferramenta reportar que sua execução deveria gerar um
+  `DomainEvent` (ex. `lead.qualified`) sem o próprio `ToolPort` publicar
+  direto - o que romperia a garantia de "outbox na mesma transação do
+  turno" (ARCHITECTURE.md seção 6.7, já que a execução de ferramentas
+  acontece dentro do loop do `Agent`, bem antes do `Dispatcher` abrir
+  sua transação).
+- **Resolve:**
+  - `ToolResult` ganha `events()` (`List<DomainEvent>`, com um construtor
+    de 3 argumentos mantido para o caso comum de nenhum evento) - a
+    ferramenta só reporta, quem publica de verdade é o `Dispatcher`,
+    depois de `Agent`/`HandleInboundMessage` acumularem estes eventos ao
+    longo do turno (inclusive através de uma retentativa de guardrails,
+    pra não perder o evento só porque a primeira resposta foi rejeitada).
+    `AgentResult.Responded` ganha `events()` correspondente.
+  - `HttpToolPort` (`bailey-adapters/tools/http`): configurada só por
+    dados, igual ao desenho do ARCHITECTURE.md - segredo já resolvido e
+    timeout por `RestClient` injetado, não responsabilidade do adapter
+    (quem compõe por bot é a seção 20, ainda não feita). Falhas HTTP
+    voltam como `ToolResult(success=false,...)`, não uma exceção -
+    diferente de `WebhookHandoffPort`/`WebhookDeliveryJob` (que lançam
+    `TransientException`/`PermanentException` porque rodam dentro da
+    transação do `Dispatcher`, com retentativa via job): aqui não há
+    rede de segurança nenhuma se a exceção escapar do loop do `Agent`.
+  - `CollectLeadTool` (`bailey-adapters/tools/builtin`): não exige
+    confirmação (só registra, sem efeito no mundo real); reporta
+    `lead.qualified` com o payload do lead via `ToolResult#events()`.
+  - **Adiado, documentado no checklist**: `schedule_followup` (exigiria
+    um handler de job dedicado + decisão de produto sobre o fluxo de
+    reengajamento, sem caso real pedindo isso ainda) e uma ferramenta
+    nativa `request_handoff` (já existe o caminho determinístico
+    `PolicyDecision.RequestHandoff`).
+  - Testes: `HttpToolPortTest` (sucesso, headers, 5xx/host inalcançável
+    sem lançar, `requiresConfirmation` configurável) e
+    `CollectLeadToolTest` (evento reportado, falha sem evento) via
+    WireMock, mesmo padrão dos outros adapters; `AgentTest`/`HandleInboundMessageTest`
+    (core) cobrindo o novo campo `events()` nos dois caminhos
+    (auto-execução e confirmação).
 
 ---
 

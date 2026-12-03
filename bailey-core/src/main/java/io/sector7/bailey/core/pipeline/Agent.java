@@ -1,5 +1,6 @@
 package io.sector7.bailey.core.pipeline;
 
+import io.sector7.bailey.core.domain.DomainEvent;
 import io.sector7.bailey.core.port.KnowledgeChunk;
 import io.sector7.bailey.core.port.KnowledgePort;
 import io.sector7.bailey.core.port.LlmMessage;
@@ -48,6 +49,7 @@ public final class Agent {
         messages.add(new LlmMessage(LlmRole.USER, request.userMessage()));
 
         int iterations = 0;
+        List<DomainEvent> toolEvents = new ArrayList<>();
         while (true) {
             LlmResponse response = llm.generate(
                     new LlmRequest(systemPrompt, messages, request.tools(), request.outputJsonSchema()));
@@ -61,12 +63,13 @@ public final class Agent {
                         .filter(call -> requiresConfirmation(request.tools(), call))
                         .toList();
                 return new AgentResult.Responded(
-                        response.messages(), response.confidence(), response.handoff(), pendingConfirmations);
+                        response.messages(), response.confidence(), response.handoff(), pendingConfirmations, toolEvents);
             }
 
             for (ToolCallRequest call : executable) {
                 ToolPort tool = findTool(request.tools(), call.toolName()).orElseThrow();
                 ToolResult result = tool.execute(call.inputJson(), new ToolContext(request.botId(), request.conversationId()));
+                toolEvents.addAll(result.events());
                 messages.add(new LlmMessage(LlmRole.TOOL, result.outputJson()));
             }
             iterations++;

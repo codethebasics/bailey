@@ -422,6 +422,27 @@ class HandleInboundMessageTest {
     }
 
     @Test
+    void confirmingAPendingToolCallThatReportsAnEventIncludesItInTheOutboundReply() {
+        knowledge.withChunks(List.of(new KnowledgeChunk("doc-1", "info", 0.9, java.util.Map.of())));
+        io.sector7.bailey.core.domain.DomainEvent leadQualified = new io.sector7.bailey.core.domain.DomainEvent(
+                java.util.UUID.randomUUID(), "lead.qualified", Instant.parse("2026-11-30T12:00:00Z"),
+                botId, io.sector7.bailey.core.domain.ConversationId.newId(), java.util.Map.of());
+        io.sector7.bailey.core.port.ToolCallRequest call =
+                new io.sector7.bailey.core.port.ToolCallRequest("collect_lead", "{}");
+        StubTool sensitiveTool = new StubTool("collect_lead", true, List.of(leadQualified));
+        llm.willReturn(
+                new LlmResponse(List.of(new ReplyPart.Text("Posso cadastrar seu contato?")), List.of(call), 0.8, null),
+                new LlmResponse(List.of(new ReplyPart.Text("Cadastrado!")), List.of(), 0.9, null));
+        BotConfig config = baseConfig().tools(List.of(sensitiveTool)).build();
+        handler.handle(message("msg-1", "quero deixar meu contato"), "trace-1", config);
+
+        Optional<OutboundReply> result = handler.handle(message("msg-2", "sim"), "trace-2", config);
+
+        assertThat(result).isPresent();
+        assertThat(result.get().events()).contains(leadQualified);
+    }
+
+    @Test
     void decliningAPendingToolCallDispatchesAFixedMessageWithoutExecutingItOrCallingTheLlmAgain() {
         knowledge.withChunks(List.of(new KnowledgeChunk("doc-1", "info", 0.9, java.util.Map.of())));
         StubTool sensitiveTool = new StubTool("cancelar_consulta", true);
