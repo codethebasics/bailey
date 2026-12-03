@@ -20,6 +20,7 @@ import io.sector7.bailey.core.pipeline.HandleInboundMessage;
 import io.sector7.bailey.core.pipeline.HandoffTimeout;
 import io.sector7.bailey.core.pipeline.PurgeExpiredMessages;
 import io.sector7.bailey.core.pipeline.ReleaseHandoff;
+import io.sector7.bailey.core.port.AlertPort;
 import io.sector7.bailey.core.port.ConversationStore;
 import io.sector7.bailey.core.port.JobScheduler;
 import org.jspecify.annotations.Nullable;
@@ -121,8 +122,8 @@ public class SchedulerConfiguration {
      */
     @Bean
     public WebhookDeliveryJob webhookDeliveryJob(JdbcClient jdbcClient, RestClient restClient,
-                                                   ObjectMapper objectMapper, Clock clock) {
-        return new WebhookDeliveryJob(jdbcClient, restClient, objectMapper, clock);
+                                                   ObjectMapper objectMapper, Clock clock, @Nullable AlertPort alertPort) {
+        return new WebhookDeliveryJob(jdbcClient, restClient, objectMapper, clock, alertPort);
     }
 
     @Bean

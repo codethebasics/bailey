@@ -517,12 +517,12 @@ lê os eventos pendentes e entrega por HTTP a quem assinou.
 
 ## 26. M5 — App: alertas em falhas recorrentes e compose de produção
 
-- [ ] Dispara `AlertPort` quando `WebhookDeliveryJob` esgota as
+- [x] Dispara `AlertPort` quando `WebhookDeliveryJob` esgota as
       tentativas (DLQ) e quando `FallbackLlmPort` esgota também o
       fallback (os dois provedores de LLM fora) — únicos dois pontos já
       concretos hoje; detecção de token de canal expirado fica de fora
       por não ter um gatilho claro ainda — `feature/app-alert-triggers`
-- [ ] `docker/docker-compose.yml` revisado para produção: variáveis de
+- [x] `docker/docker-compose.yml` revisado para produção: variáveis de
       ambiente introduzidas desde M3/M4 (handoff, callback, Chatwoot,
       webhook de eventos) ainda não estão no compose; healthcheck do
       próprio `app`, política de restart — mesma branch acima
@@ -2797,6 +2797,44 @@ código sem depender da sessão de chat que o gerou.
     `null`) - ambos com fakes (`FakeConversationStore`,
     `SimpleMeterRegistry`), sem precisar do Scheduler/Postgres de
     verdade.
+
+### `feature/app-alert-triggers` (M5, seção 26 — alertas em falhas recorrentes e compose de produção)
+
+- **Motivo:** fecha a seção 26 do M5 — `AlertPort`/`TelegramAlertPort`
+  existiam desde o item 23 mas sem nenhum gatilho de verdade nem bean
+  Spring que os compusesse; o compose de produção também não acompanhou
+  as variáveis de ambiente introduzidas desde M3/M4.
+- **Resolve:**
+  - `WebhookDeliveryJob`/`FallbackLlmPort` (ambos em `bailey-adapters`,
+    podem depender de `AlertPort` do core direto) ganham um
+    `@Nullable AlertPort` opcional: `WebhookDeliveryJob` alerta quando
+    uma entrega esgota `MAX_ATTEMPTS` e cai na DLQ (status `dead`);
+    `FallbackLlmPort` alerta quando o *fallback* também lança (os dois
+    provedores de LLM fora). Sem `AlertPort` configurado, os dois
+    continuam só logando - nenhum comportamento muda. Detecção de token
+    de canal expirado ficou de fora por não ter hoje um gatilho claro
+    (nenhum adaptador de canal distingue "token expirado" de qualquer
+    outro erro HTTP).
+  - `AlertConfiguration` (novo, `bailey-app.config`): compõe
+    `TelegramAlertPort` só quando `bailey.alert.telegram.bot-token` e
+    `.chat-id` estão configurados (`BAILEY_ALERT_TELEGRAM_BOT_TOKEN`/
+    `_CHAT_ID`); sem eles o bean fica `null`, mesmo padrão de outros
+    beans opcionais do projeto (`CallbackNotifier`). `AiConfiguration#llmPort`/
+    `SchedulerConfiguration#webhookDeliveryJob` passam o bean pra dentro.
+  - `FakeAlertPort` (novo, `bailey-test-support`): acumula alertas em
+    memória, mesmo padrão de `FakeEventPublisher`; usado pelos novos
+    testes de `FallbackLlmPortTest` (`bailey-adapters`) e
+    `WebhookDeliveryJobTest` (`bailey-app`).
+  - `docker/docker-compose.yml`: variáveis de `bailey.handoff.*`
+    (webhook/whatsapp-notify/chatwoot - nunca tinham chegado ao compose,
+    só existiam via *relaxed binding* direto do `HandoffProperties`),
+    `BAILEY_CALLBACK_SECRET` e as novas `BAILEY_ALERT_TELEGRAM_*`;
+    `healthcheck` do próprio `app` contra `/actuator/health` (exige
+    `curl` na imagem - adicionado ao `Dockerfile`, única mudança nele) e
+    `restart: unless-stopped` nos dois serviços.
+  - `application.yml`/`ProductionApplicationYmlTest`: nova seção
+    `bailey.alert.telegram.*`, mesmo padrão de placeholder-só-por-env-var
+    (AGENTS.md regra 11) já coberto pelo teste existente.
 
 ---
 

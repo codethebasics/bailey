@@ -14,6 +14,7 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+    restart: unless-stopped
 
   app:
     build:
@@ -40,11 +41,40 @@ services:
       WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
       WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET:-}
       WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-}
+      # reply_mode=callback do canal cerebro (feature/channel-brain-callback-mode,
+      # M3) - sem segredo configurado, CallbackNotifier nao e composto e
+      # reply_mode=callback responde 501.
+      BAILEY_CALLBACK_SECRET: ${BAILEY_CALLBACK_SECRET:-}
+      # Selecao do HandoffPort real da instancia (feature/channel-handoff-api,
+      # M3) - "logging" (default) so loga, sem entrega real. "webhook",
+      # "whatsapp-notify" e "chatwoot" exigem as variaveis correspondentes
+      # abaixo (ver HandoffConfiguration); sem elas o app falha ao subir.
+      BAILEY_HANDOFF_ADAPTER: ${BAILEY_HANDOFF_ADAPTER:-logging}
+      BAILEY_HANDOFF_WEBHOOK_URL: ${BAILEY_HANDOFF_WEBHOOK_URL:-}
+      BAILEY_HANDOFF_WEBHOOK_SECRET: ${BAILEY_HANDOFF_WEBHOOK_SECRET:-}
+      BAILEY_HANDOFF_WHATSAPP_NOTIFY_ATTENDANT_PHONE_NUMBER: ${BAILEY_HANDOFF_WHATSAPP_NOTIFY_ATTENDANT_PHONE_NUMBER:-}
+      BAILEY_HANDOFF_WHATSAPP_NOTIFY_CHANNEL_KIND: ${BAILEY_HANDOFF_WHATSAPP_NOTIFY_CHANNEL_KIND:-}
+      BAILEY_HANDOFF_CHATWOOT_BASE_URL: ${BAILEY_HANDOFF_CHATWOOT_BASE_URL:-}
+      BAILEY_HANDOFF_CHATWOOT_ACCOUNT_ID: ${BAILEY_HANDOFF_CHATWOOT_ACCOUNT_ID:-}
+      BAILEY_HANDOFF_CHATWOOT_API_ACCESS_TOKEN: ${BAILEY_HANDOFF_CHATWOOT_API_ACCESS_TOKEN:-}
+      BAILEY_HANDOFF_CHATWOOT_INBOX_ID: ${BAILEY_HANDOFF_CHATWOOT_INBOX_ID:-}
+      # AlertPort via Telegram (feature/app-alert-triggers, M5) - sem as
+      # duas, AlertConfiguration#alertPort fica null e os gatilhos (DLQ de
+      # webhook, fallback de LLM esgotado) so logam.
+      BAILEY_ALERT_TELEGRAM_BOT_TOKEN: ${BAILEY_ALERT_TELEGRAM_BOT_TOKEN:-}
+      BAILEY_ALERT_TELEGRAM_CHAT_ID: ${BAILEY_ALERT_TELEGRAM_CHAT_ID:-}
     depends_on:
       postgres:
         condition: service_healthy
     ports:
       - "8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
 
 volumes:
   postgres_data:
