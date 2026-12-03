@@ -5,6 +5,7 @@ import io.sector7.bailey.core.domain.OffHoursBehavior;
 import io.sector7.bailey.core.domain.TimeRange;
 import io.sector7.bailey.core.pipeline.BotConfig;
 import io.sector7.bailey.core.pipeline.GuardrailLimits;
+import io.sector7.bailey.core.port.ToolPort;
 import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -25,13 +26,13 @@ import java.util.Set;
 public class BotConfiguration {
 
     @Bean
-    public BotConfig botConfig(BotProperties properties) {
+    public BotConfig botConfig(BotProperties properties, List<ToolPort> botTools) {
         return BotConfig.builder()
                 .systemPrompt(properties.systemPrompt())
                 .strictKnowledge(properties.knowledge().strict())
                 .knowledgeTopK(properties.knowledge().topK())
                 .knowledgeMinScore(properties.knowledge().minScore())
-                .tools(List.of())
+                .tools(botTools)
                 .maxToolIterations(properties.maxToolIterations())
                 // o AnthropicLlmPort usa seu proprio schema fixo (ver feature/adapter-llm-anthropic);
                 // este valor fica inerte at ate um adaptador realmente ler outputJsonSchema() do core.

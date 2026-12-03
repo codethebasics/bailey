@@ -404,17 +404,22 @@ lê os eventos pendentes e entrega por HTTP a quem assinou.
 
 ## 20. M4 — App: auditoria, configuração de ferramentas por bot e limites
 
-- [ ] Migração `tool_calls` (ARCHITECTURE.md seção 15: entrada, saída,
-      duração, status) + `ToolPort`s compostos auditam cada execução —
-      `feature/app-tool-calls-audit`
-- [ ] Carregar `tools:` do YAML/config do bot em `BotConfig.tools()`
+- [x] Migração `tool_calls` (ARCHITECTURE.md seção 15: entrada, saída,
+      duração, status) + `AuditingToolPort` (`bailey-adapters/tools`,
+      decorator agnóstico de qual `ToolPort` envolve) grava uma linha por
+      execução, inclusive quando a ferramenta lança — `feature/app-tool-calls-audit`
+- [x] Carregar `tools:` do YAML/config do bot em `BotConfig.tools()`
       (seção 14 do `ARCHITECTURE.md`: `collect_lead` por nome, `http` por
-      dados) — `feature/app-bot-tools-config`
-- [ ] Allow-list por bot (só ferramentas listadas no `tools:` do bot
+      dados) — `BotProperties.Tools` com duas listas homogêneas
+      (`native-tools`/`http`), não o array de tipos mistos do YAML
+      indicativo do `ARCHITECTURE.md` (`@ConfigurationProperties` não
+      faz bind disso sem código próprio de desserialização) — mesma
+      branch acima
+- [x] Allow-list por bot (só ferramentas listadas no `tools:` do bot
       entram em `BotConfig.tools()` — já é consequência do item acima,
-      não é mecanismo novo) e limite de chamadas por turno (já existe:
-      `maxToolIterations`, confirmar que está exposto na config do bot)
-      — mesma branch acima
+      não é mecanismo novo) e limite de chamadas por turno (já existia:
+      `maxToolIterations`, confirmado exposto na config do bot) — mesma
+      branch acima
 
 ## 21. Entrega do marco M4 (Ações)
 
@@ -2447,6 +2452,55 @@ código sem depender da sessão de chat que o gerou.
   - Testes: `OpenAiLlmPortTest` (mesma cobertura do `AnthropicLlmPortTest`,
     `StubChatModel` duplicado), `FallbackLlmPortTest` (sucesso direto,
     fallback acionado, falha de ambos propaga a do fallback).
+
+### `feature/app-tool-calls-audit` (M4, seção 20 — auditoria e configuração de ferramentas por bot)
+
+- **Motivo:** fecha a seção 20 do M4 — `ARCHITECTURE.md` seção 13 exige
+  "Toda execução é auditada" e seção 14 mostra `tools:` como parte da
+  configuração do bot; nenhum dos dois existia ainda (`BotConfig.tools()`
+  estava hardcoded em `List.of()` desde M1).
+- **Descoberta ao implementar**: o YAML indicativo da seção 14 do
+  `ARCHITECTURE.md` mistura tipos no mesmo array (`collect_lead` como
+  string solta, `http` como objeto) - `@ConfigurationProperties` não
+  faz bind disso sem código de desserialização próprio. Decidido usar
+  duas listas homogêneas (`bailey.bot.tools.native-tools`/`.http`) em
+  vez de reproduzir o array misto - mais simples, e o loader por
+  arquivo `bots/<bot_id>.yaml` (formato mais livre) é M5 de qualquer
+  forma, não esta configuração de instância única.
+- **Resolve:**
+  - `V12__tool_calls_schema.sql`: `id, bot_id, conversation_id,
+    tool_name, input_json, output_json, success, error, duration_ms,
+    created_at` - `created_at` via `DEFAULT now()` do Postgres, não um
+    `Instant` do JVM (mesma lição de `WebhookDeliveryJob`: nunca
+    misturar relógio da aplicação com o do banco; só `duration_ms`,
+    derivado do `Clock` injetado, precisa vir da aplicação).
+  - `AuditingToolPort` (`bailey-adapters/tools`): decora qualquer
+    `ToolPort` - grava uma linha por execução, inclusive quando a
+    ferramenta decorada lança (`catch (RuntimeException e)`, grava como
+    falha e relança, sem engolir nada que não seria engolido antes).
+    Agnóstico de qual ferramenta envolve, mesmo papel de
+    `FallbackLlmPort` para `LlmPort`.
+  - `BotProperties.Tools` (novo registro em `BotProperties`):
+    `nativeTools` (lista de nomes, hoje só `collect_lead`) e `http`
+    (lista de `BotProperties.Tools.Http` - dados completos da
+    `http-tool`). `secret_ref` do `ARCHITECTURE.md` não ganhou mecanismo
+    próprio: o valor de um header já pode ser `${VAR_NAME}` (mesmo
+    padrão de todo outro segredo neste projeto, AGENTS.md regra 11).
+  - `ToolsConfiguration` (novo, `bailey-app`): monta `List<ToolPort>` a
+    partir de `BotProperties.tools()`, decorando cada uma com
+    `AuditingToolPort`; `BotConfiguration.botConfig(...)` passa a
+    receber essa lista em vez do `List.of()` hardcoded. Allow-list por
+    bot e limite de chamadas por turno (`maxToolIterations`) não
+    precisaram de mecanismo novo - já são consequência de `BotConfig.tools()`
+    só conter o que está configurado, e `maxToolIterations` já existia
+    desde M1.
+  - Testes: `AuditingToolPortTest` (`bailey-app/db`, Testcontainers +
+    Flyway direto contra `V12`, mesmo padrão de
+    `PostgresConversationStoreTest`) cobrindo sucesso, falha reportada
+    pela própria ferramenta, e falha por exceção (grava e relança);
+    `BotConfigurationTest` ganha carregamento de ferramenta nativa +
+    http a partir de propriedades, e falha rápida para um nome de
+    ferramenta nativa desconhecido.
 
 ---
 

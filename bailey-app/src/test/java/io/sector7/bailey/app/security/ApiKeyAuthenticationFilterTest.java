@@ -22,7 +22,7 @@ class ApiKeyAuthenticationFilterTest {
 
     private final ApiKeyRepository apiKeyRepository = mock(ApiKeyRepository.class);
     private final BotProperties botProperties = new BotProperties(
-            "clinica-sorriso", "prompt", null, null, 1, null, null);
+            "clinica-sorriso", "prompt", null, null, 1, null, null, null);
     private final ApiKeyAuthenticationFilter filter = new ApiKeyAuthenticationFilter(apiKeyRepository, botProperties);
 
     @AfterEach
