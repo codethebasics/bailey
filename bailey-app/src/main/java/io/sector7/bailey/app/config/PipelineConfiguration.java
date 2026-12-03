@@ -3,14 +3,19 @@ package io.sector7.bailey.app.config;
 import io.sector7.bailey.core.pipeline.Agent;
 import io.sector7.bailey.core.pipeline.Buffer;
 import io.sector7.bailey.core.pipeline.CloseConversation;
+import io.sector7.bailey.core.pipeline.DeleteContactData;
+import io.sector7.bailey.core.pipeline.DeleteKnowledgeDocument;
 import io.sector7.bailey.core.pipeline.Dispatcher;
+import io.sector7.bailey.core.pipeline.ExportContactData;
 import io.sector7.bailey.core.pipeline.Guardrails;
 import io.sector7.bailey.core.pipeline.HandleInboundMessage;
 import io.sector7.bailey.core.pipeline.HandoffTimeout;
 import io.sector7.bailey.core.pipeline.Ingest;
 import io.sector7.bailey.core.pipeline.MediaProcessing;
 import io.sector7.bailey.core.pipeline.Policies;
+import io.sector7.bailey.core.pipeline.PurgeExpiredMessages;
 import io.sector7.bailey.core.pipeline.ReleaseHandoff;
+import io.sector7.bailey.core.pipeline.UpsertKnowledgeDocument;
 import io.sector7.bailey.core.port.ConversationStore;
 import io.sector7.bailey.core.port.EventPublisher;
 import io.sector7.bailey.core.port.HandoffPort;
@@ -86,6 +91,31 @@ public class PipelineConfiguration {
     public CloseConversation closeConversation(ConversationStore conversationStore, EventPublisher eventPublisher,
                                                   TransactionRunner transactionRunner, Clock clock) {
         return new CloseConversation(conversationStore, eventPublisher, transactionRunner, clock);
+    }
+
+    @Bean
+    public PurgeExpiredMessages purgeExpiredMessages(ConversationStore conversationStore, Clock clock) {
+        return new PurgeExpiredMessages(conversationStore, clock);
+    }
+
+    @Bean
+    public ExportContactData exportContactData(ConversationStore conversationStore) {
+        return new ExportContactData(conversationStore);
+    }
+
+    @Bean
+    public DeleteContactData deleteContactData(ConversationStore conversationStore) {
+        return new DeleteContactData(conversationStore);
+    }
+
+    @Bean
+    public UpsertKnowledgeDocument upsertKnowledgeDocument(KnowledgePort knowledgePort) {
+        return new UpsertKnowledgeDocument(knowledgePort);
+    }
+
+    @Bean
+    public DeleteKnowledgeDocument deleteKnowledgeDocument(KnowledgePort knowledgePort) {
+        return new DeleteKnowledgeDocument(knowledgePort);
     }
 
     @Bean

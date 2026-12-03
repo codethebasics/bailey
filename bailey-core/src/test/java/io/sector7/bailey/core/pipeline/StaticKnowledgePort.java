@@ -5,11 +5,14 @@ import io.sector7.bailey.core.port.KnowledgeChunk;
 import io.sector7.bailey.core.port.KnowledgeDocument;
 import io.sector7.bailey.core.port.KnowledgePort;
 
+import java.util.ArrayList;
 import java.util.List;
 
 final class StaticKnowledgePort implements KnowledgePort {
 
     private List<KnowledgeChunk> chunks = List.of();
+    private final List<KnowledgeDocument> upsertedDocuments = new ArrayList<>();
+    private final List<String> deletedDocumentIds = new ArrayList<>();
 
     void withChunks(List<KnowledgeChunk> chunks) {
         this.chunks = List.copyOf(chunks);
@@ -22,11 +25,19 @@ final class StaticKnowledgePort implements KnowledgePort {
 
     @Override
     public void upsertDocument(KnowledgeDocument document) {
-        throw new UnsupportedOperationException();
+        upsertedDocuments.add(document);
     }
 
     @Override
     public void deleteDocument(BotId botId, String documentId) {
-        throw new UnsupportedOperationException();
+        deletedDocumentIds.add(documentId);
+    }
+
+    List<KnowledgeDocument> upsertedDocuments() {
+        return List.copyOf(upsertedDocuments);
+    }
+
+    List<String> deletedDocumentIds() {
+        return List.copyOf(deletedDocumentIds);
     }
 }
