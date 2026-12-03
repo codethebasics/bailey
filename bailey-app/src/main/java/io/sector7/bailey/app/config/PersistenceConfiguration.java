@@ -1,10 +1,12 @@
 package io.sector7.bailey.app.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.sector7.bailey.adapters.events.outbox.PostgresOutboxEventPublisher;
 import io.sector7.bailey.adapters.events.webhook.WebhookSubscriptionRepository;
 import io.sector7.bailey.adapters.store.postgres.PostgresConversationStore;
 import io.sector7.bailey.adapters.tx.SpringTransactionRunner;
+import io.sector7.bailey.app.observability.MetricsEventPublisher;
 import io.sector7.bailey.core.port.ConversationStore;
 import io.sector7.bailey.core.port.EventPublisher;
 import io.sector7.bailey.core.port.TransactionRunner;
@@ -31,8 +33,8 @@ public class PersistenceConfiguration {
     }
 
     @Bean
-    public EventPublisher eventPublisher(JdbcClient jdbcClient, ObjectMapper objectMapper) {
-        return new PostgresOutboxEventPublisher(jdbcClient, objectMapper);
+    public EventPublisher eventPublisher(JdbcClient jdbcClient, ObjectMapper objectMapper, MeterRegistry meterRegistry) {
+        return new MetricsEventPublisher(new PostgresOutboxEventPublisher(jdbcClient, objectMapper), meterRegistry);
     }
 
     @Bean

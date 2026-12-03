@@ -10,6 +10,7 @@ import com.github.kagkarlsson.scheduler.task.schedule.FixedDelay;
 import io.sector7.bailey.adapters.events.webhook.WebhookDeliveryJob;
 import io.sector7.bailey.adapters.scheduler.dbscheduler.DbSchedulerJobScheduler;
 import io.sector7.bailey.app.channel.ChannelPortRegistry;
+import io.sector7.bailey.app.scheduler.MessageRetentionHandler;
 import io.sector7.bailey.app.scheduler.ProcessBufferedTurnHandler;
 import io.sector7.bailey.app.scheduler.ReleaseHandoffTimeoutHandler;
 import io.sector7.bailey.app.web.CallbackNotifier;
@@ -17,6 +18,7 @@ import io.sector7.bailey.core.pipeline.BotConfig;
 import io.sector7.bailey.core.pipeline.Buffer;
 import io.sector7.bailey.core.pipeline.HandleInboundMessage;
 import io.sector7.bailey.core.pipeline.HandoffTimeout;
+import io.sector7.bailey.core.pipeline.PurgeExpiredMessages;
 import io.sector7.bailey.core.pipeline.ReleaseHandoff;
 import io.sector7.bailey.core.port.ConversationStore;
 import io.sector7.bailey.core.port.JobScheduler;
@@ -129,12 +131,32 @@ public class SchedulerConfiguration {
                 .execute((taskInstance, executionContext) -> webhookDeliveryJob.run());
     }
 
+    @Bean
+    public MessageRetentionHandler messageRetentionHandler(PurgeExpiredMessages purgeExpiredMessages, BotProperties botProperties) {
+        return new MessageRetentionHandler(purgeExpiredMessages, botProperties);
+    }
+
+    /**
+     * feature/app-business-metrics: retencao/LGPD (ARCHITECTURE.md secao 15,
+     * bot-YAML {@code retention.messages_days}) - purga mensagens vencidas
+     * uma vez por dia (logica de verdade em {@link MessageRetentionHandler}).
+     * Mesmo padrao RecurringTask de webhookDeliveryTask - precisa entrar em
+     * startTasks(...) no builder do Scheduler.
+     */
+    @Bean
+    public RecurringTask<Void> messageRetentionTask(MessageRetentionHandler messageRetentionHandler) {
+        return Tasks.recurring("message_retention", FixedDelay.of(Duration.ofHours(24)))
+                .execute((taskInstance, executionContext) -> messageRetentionHandler.run());
+    }
+
     @Bean(initMethod = "start", destroyMethod = "stop")
     public Scheduler scheduler(DataSource dataSource, OneTimeTask<Map> processBufferedTurnTask,
-                                OneTimeTask<Map> releaseHandoffTimeoutTask, RecurringTask<Void> webhookDeliveryTask) {
-        // webhookDeliveryTask so em startTasks(), nao tambem em create(...) - passar
-        // a mesma task nos dois gera "Duplicate key" no TaskResolver (startTasks ja
-        // registra a task para resolucao, alem de agendar a primeira execucao).
+                                OneTimeTask<Map> releaseHandoffTimeoutTask, RecurringTask<Void> webhookDeliveryTask,
+                                RecurringTask<Void> messageRetentionTask) {
+        // webhookDeliveryTask/messageRetentionTask so em startTasks(), nao tambem em
+        // create(...) - passar a mesma task nos dois gera "Duplicate key" no
+        // TaskResolver (startTasks ja registra a task para resolucao, alem de
+        // agendar a primeira execucao).
         return Scheduler.create(dataSource, processBufferedTurnTask, releaseHandoffTimeoutTask)
                 .pollingInterval(Duration.ofSeconds(1))
                 // RecurringTask so ganha sua primeira execucao automaticamente se passada
@@ -142,7 +164,7 @@ public class SchedulerConfiguration {
                 // para ser resolvida quando uma execucao dela aparecer, mas nao agenda
                 // nenhuma execucao nova; confirmado rodando de verdade (webhook_delivery
                 // nunca disparava sem isso, apesar de registrada).
-                .startTasks(webhookDeliveryTask)
+                .startTasks(webhookDeliveryTask, messageRetentionTask)
                 .build();
     }
 
