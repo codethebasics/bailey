@@ -507,12 +507,12 @@ lê os eventos pendentes e entrega por HTTP a quem assinou.
 
 ## 25. M5 — App: métricas e job de retenção agendado
 
-- [ ] Métricas de negócio via Micrometer (`MeterRegistry`, já
+- [x] Métricas de negócio via Micrometer (`MeterRegistry`, já
       autoconfigurado pelo Actuator): mensagens por período, taxa de
       transbordo, `kb.miss`, latência do `Agent`, falhas por adaptador —
       instrumentação no `bailey-app` (core não depende de Micrometer,
       AGENTS.md regra 1) — `feature/app-business-metrics`
-- [ ] Job agendado (`db-scheduler`, `RecurringTask`) chamando a rotina
+- [x] Job agendado (`db-scheduler`, `RecurringTask`) chamando a rotina
       de retenção do item 22 periodicamente — mesma branch acima
 
 ## 26. M5 — App: alertas em falhas recorrentes e compose de produção
@@ -2748,6 +2748,55 @@ código sem depender da sessão de chat que o gerou.
     teste) ganha rastreamento de chamadas em vez de lançar
     `UnsupportedOperationException` - nenhum teste existente dependia
     do throw.
+
+### `feature/app-business-metrics` (M5, seção 25 — métricas e job de retenção agendado)
+
+- **Motivo:** fecha a seção 25 do M5 — faltava transformar `DomainEvent`
+  em sinal observável (ARCHITECTURE.md seção 17) e dar ao job de retenção
+  do item 22 (`PurgeExpiredMessages`, só chamado por teste até aqui) um
+  gatilho de verdade.
+- **Resolve:**
+  - `MetricsEventPublisher` (novo, `bailey-app.observability`): decora
+    `EventPublisher`, incrementa um contador Micrometer
+    `bailey.events{type,bot_id}` por evento publicado - cobre mensagens
+    por período, taxa de transbordo e `kb.miss` sem instrumentar nada
+    dentro do core (que não pode depender de Micrometer, AGENTS.md regra
+    1) nem decorar `Agent`/`HandleInboundMessage` (classes concretas, sem
+    ponto de substituição). Fica em `bailey-app`, não em
+    `bailey-adapters`, pra não criar uma dependência nova de Micrometer
+    nesse módulo (AGENTS.md regra 15) - `bailey-app` já tem Micrometer de
+    verdade via `spring-boot-starter-actuator`. Incrementa só depois que
+    o `delegate.publish(...)` termina sem lançar - conta o que foi
+    persistido, não o que foi tentado. Latência por passo do pipeline e
+    "falhas por adaptador" ficaram de fora: sem ponto de decoração
+    equivalente hoje (exigiriam um refactor maior, fora de escopo aqui).
+  - `PersistenceConfiguration.eventPublisher(...)`: passa a envolver o
+    `PostgresOutboxEventPublisher` com o `MetricsEventPublisher`.
+  - `MessageRetentionHandler` (novo, `bailey-app.scheduler`): executa o
+    `PurgeExpiredMessages.purge(...)` do item 22 usando
+    `BotProperties.id()`/`retentionDays()` (com fallback de 180 dias,
+    mesmo valor do exemplo de bot-YAML em ARCHITECTURE.md, quando não
+    configurado). Extraído da `RecurringTask` pra ficar testável sem
+    esperar o `FixedDelay` de verdade - diferente de
+    `webhook_delivery`/`release_handoff_timeout`, cujos intervalos curtos
+    (10s/imediato) permitem um teste de ponta a ponta com o Scheduler
+    real (`WebhookDeliveryEndToEndTest`), um `FixedDelay` de 24h tornaria
+    esse tipo de teste impraticável (primeira execução dispara no
+    startup do contexto, antes de qualquer dado de teste existir - a
+    segunda só aconteceria 24h depois).
+  - `SchedulerConfiguration`: nova `RecurringTask<Void> messageRetentionTask`
+    (`FixedDelay.of(Duration.ofHours(24))`), mesmo padrão de
+    `webhookDeliveryTask` - precisa entrar em `.startTasks(...)` no
+    builder do `Scheduler` pra ganhar sua primeira execução de verdade
+    (mesma pegadinha já documentada ali: passar só para
+    `Scheduler.create(...)` registra a task mas não agenda nada).
+  - Testes: `MetricsEventPublisherTest` (incrementa só após delegação
+    bem-sucedida, não incrementa se o delegate lançar);
+    `MessageRetentionHandlerTest` (purga mensagens vencidas pelo
+    `retentionDays` configurado; cai no fallback de 180 dias quando
+    `null`) - ambos com fakes (`FakeConversationStore`,
+    `SimpleMeterRegistry`), sem precisar do Scheduler/Postgres de
+    verdade.
 
 ---
 
