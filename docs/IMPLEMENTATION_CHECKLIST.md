@@ -423,12 +423,18 @@ lê os eventos pendentes e entrega por HTTP a quem assinou.
 
 ## 21. Entrega do marco M4 (Ações)
 
-- [ ] Teste de ponta a ponta: um turno usa `http-tool` sem confirmação,
+- [x] Teste de ponta a ponta: um turno usa `http-tool` sem confirmação,
       outro propõe uma ferramenta sensível, usuário confirma na mensagem
       seguinte e a ferramenta executa de verdade — `feature/e2e-m4-acoes`
-- [ ] Revisar `AGENTS.md`/`ARCHITECTURE.md`: marcar M4 como entregue,
-      abrir decisões em aberto relevantes como ADR
-- [ ] Criar a tag `m4-acoes` (ver "Tags de entrega" abaixo)
+- [x] Revisar `AGENTS.md`/`ARCHITECTURE.md`: marcar M4 como entregue,
+      abrir decisões em aberto relevantes como ADR — `AGENTS.md`
+      (roadmap) e `docs/ARCHITECTURE.md` (tabela de marcos, seção 13 com
+      o que de fato foi construído vs. adiado, nota na seção 14 sobre o
+      formato real de `bailey.bot.tools`) atualizados; ADRs `0007`
+      (confirmação determinística, não o LLM), `0008` (ferramentas via
+      saída estruturada, não tool-calling nativo) e `0009`
+      (`ToolResult.events()` preserva o outbox transacional)
+- [x] Criar a tag `m4-acoes` (ver "Tags de entrega" abaixo)
 
 ---
 
@@ -2501,6 +2507,42 @@ código sem depender da sessão de chat que o gerou.
     `BotConfigurationTest` ganha carregamento de ferramenta nativa +
     http a partir de propriedades, e falha rápida para um nome de
     ferramenta nativa desconhecido.
+
+### `feature/e2e-m4-acoes` (M4, seção 21 — entrega do marco)
+
+- **Motivo:** fecha a seção 21 — provar as peças centrais do marco
+  (chamada de ferramenta sem confirmação, confirmação de ferramenta
+  sensível, auditoria) funcionando **juntas**, pelo stack real, não só
+  isoladas uma da outra como nos testes de cada item anterior.
+- **Descoberta ao implementar**: misturar `@TestPropertySource`
+  (estático) com `@DynamicPropertySource` (porta do WireMock, só
+  conhecida em `@BeforeAll`) para campos **diferentes do mesmo item**
+  de uma lista indexada (`bailey.bot.tools.http[0].*`) não faz bind
+  corretamente - `method` chegava `null` mesmo com a chave presente no
+  outro source, apesar de `url` (vindo do `@DynamicPropertySource`)
+  bindar bem. `BotConfigurationTest` (que usa só propriedades estáticas
+  via `ApplicationContextRunner`) não reproduz o problema. Resolvido
+  movendo **todos** os campos de cada item da lista para o mesmo
+  mecanismo (`DynamicPropertyRegistry`), não misturado.
+- **Resolve:** `EndToEndM4AcoesTest` (novo, Testcontainers + WireMock +
+  Spring context completo + um `ChatModel` fake roteirizável - não
+  `TestAiStubsConfiguration`, que devolve sempre a mesma resposta fixa;
+  aqui o roteiro de respostas em sequência importa) — um único método
+  de teste amarra:
+  1. Uma `http-tool` sem confirmação (`consultar_horarios`): o `Agent`
+     a executa sozinho dentro do próprio loop (duas chamadas ao LLM: a
+     que propõe, a que vê o resultado) - prova `ToolsConfiguration` ->
+     `AuditingToolPort` -> `HttpToolPort` -> WireMock de ponta a ponta.
+  2. Uma `http-tool` sensível (`cancelar_consulta`): o `Agent` a propõe
+     mas não executa; só a mensagem seguinte ("sim") - passando pelas
+     Políticas, não pelo LLM - dispara a execução de verdade.
+  3. `tool_calls` com exatamente 2 linhas ao final (uma por execução
+     real) - a auditoria da seção 20 também comprovada de ponta a
+     ponta, não só isolada.
+- Com isso, as seções 16 a 21 do M4 estão completas: confirmação
+  determinística, chamada de ferramentas ativada nos dois `LlmPort`,
+  `http-tool` + `collect_lead`, fallback de LLM, auditoria + config por
+  bot, e a prova de que tudo isso funciona junto.
 
 ---
 

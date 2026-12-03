@@ -450,20 +450,44 @@ Regras:
 
 ## 13. Ferramentas (tools)
 
-O agente pode chamar ferramentas registradas por bot. Dois tipos:
+O agente pode chamar ferramentas registradas por bot (`BotConfig.tools()`),
+via saída estruturada do LLM — não o tool-calling nativo do provedor
+(ADR 0008). Dois tipos:
 
-1. **`http-tool` genérica (principal mecanismo de desacoplamento)**
-   - Configurada só por dados: nome, descrição, JSON Schema de entrada, URL, método, headers (segredos por referência), timeout, se exige confirmação.
-   - O sistema externo implementa a ação (ex.: um webhook do n8n que consulta a agenda, um endpoint do CRM).
-   - O kit não conhece a regra de negócio: valida a entrada contra o JSON Schema, chama, valida a resposta e registra.
-2. **Ferramentas nativas**, para necessidades recorrentes: `collect_lead` (gera `lead.qualified`), `request_handoff`, `schedule_followup`.
+1. **`http-tool` genérica (principal mecanismo de desacoplamento)** —
+   `HttpToolPort`, M4. Configurada só por dados: nome, descrição, JSON
+   Schema de entrada, URL, método, headers já resolvidos (segredo por
+   `${VAR_NAME}` no valor, não um mecanismo de `secret_ref` próprio), se
+   exige confirmação. O sistema externo implementa a ação (ex.: um
+   webhook do n8n que consulta a agenda, um endpoint do CRM); o kit não
+   conhece a regra de negócio. **Simplificação conhecida:** não valida
+   entrada/saída contra o JSON Schema declarado nem tem timeout/retry/
+   circuit breaker próprios (Resilience4j não foi adotado) — uma falha
+   HTTP volta como `ToolResult(success=false, ...)` em vez de lançar,
+   pro LLM reagir no próprio turno; se isso vier a importar na prática,
+   é o gatilho pra revisitar.
+2. **Ferramentas nativas**, para necessidades recorrentes: `collect_lead`
+   (gera `lead.qualified`, M4). `request_handoff`/`schedule_followup`
+   **não foram implementadas** — `request_handoff` porque já existe um
+   caminho determinístico equivalente (`PolicyDecision.RequestHandoff`);
+   `schedule_followup` porque exigiria um handler de job dedicado e uma
+   decisão de produto sobre o fluxo de reengajamento sem um caso real
+   pedindo isso ainda (ver `docs/IMPLEMENTATION_CHECKLIST.md`).
 
 Regras:
-- Allow-list por bot.
-- Limite de chamadas por turno.
-- Ações sensíveis (agendar, cancelar, gerar cobrança) exigem **confirmação explícita do usuário** antes da execução.
-- Toda execução é auditada (`tool_calls`) e gera evento.
-- Chamadas HTTP com timeout, retry e circuit breaker (Resilience4j).
+- Allow-list por bot: consequência de `BotConfig.tools()` só conter o
+  que está configurado em `bailey.bot.tools` — não é um mecanismo
+  separado.
+- Limite de chamadas por turno (`maxToolIterations`).
+- Ações sensíveis (agendar, cancelar, gerar cobrança) exigem
+  **confirmação explícita do usuário** antes da execução — decidida
+  deterministicamente pelas Políticas, não pelo LLM (ADR 0007).
+- Toda execução é auditada em `tool_calls` (`AuditingToolPort`, entrada,
+  saída, duração, status), inclusive quando a ferramenta lança. Eventos
+  de domínio são opcionais, não automáticos: uma ferramenta só gera um
+  se ela mesma reportar via `ToolResult.events()` (ADR 0009) —
+  `collect_lead` gera `lead.qualified`; `http-tool` não gera nenhum por
+  padrão.
 
 ---
 
@@ -516,6 +540,19 @@ tools:
 retention:
   messages_days: 180
 ```
+
+> **Nota (M4):** este YAML é o formato indicativo do loader por arquivo
+> `bots/<bot_id>.yaml` (M5 — carregar vários bots da tabela `bots`).
+> Enquanto a instância continua de bot único via `application.yml`
+> (M1–M4), `bailey.bot.tools` usa um formato mais simples:
+> `native-tools` (lista de nomes) e `http` (lista de objetos) separados
+> — `@ConfigurationProperties` não faz bind de uma lista cujos itens
+> mudam de forma item a item (como o array misto acima) sem código de
+> desserialização próprio. `secret_ref` também não ganhou um mecanismo
+> dedicado: o valor de um header já pode ser `${VAR_NAME}`, mesmo padrão
+> de todo outro segredo deste projeto (regra 11 do `AGENTS.md`). Ver
+> `BotProperties.Tools`/`ToolsConfiguration` e o Histórico de
+> `feature/app-tool-calls-audit` em `docs/IMPLEMENTATION_CHECKLIST.md`.
 
 ---
 
@@ -671,7 +708,7 @@ Sem Lombok: `record`s cobrem os casos de dados imutáveis.
 | **M1 — Cérebro** | core, pipeline sem buffer, canal `http` (modo `sync`), LLM (1 provedor), memória de conversa, KB com pgvector em modo estrito, API keys, logs | Jobs de resgate n8n (substituir nós de IA frágeis) e bots onde o cliente já tem o canal | **Entregue** (tag `m1-cerebro`) |
 | **M2 — WhatsApp** | adaptadores Cloud API e Evolution, buffer/debounce real (Scheduler do db-scheduler), áudio e imagem (STT/Vision), janela de 24 h e templates | Bot de FAQ completo no WhatsApp, sem n8n | **Entregue** (tag `m2-whatsapp`) |
 | **M3 — Humano e eventos** | estados de conversa, handoff (webhook, whatsapp-notify, Chatwoot), horário de atendimento, outbox + webhooks de eventos, modo `callback` (com debounce) | Atendimento com transbordo e integração com CRM/planilha por eventos | **Entregue** (tag `m3-humano-eventos`) |
-| **M4 — Ações** | `http-tool`, ferramentas nativas, confirmação de ações sensíveis, segundo provedor de LLM com fallback | Agendamento, consulta de pedidos, qualificação de leads | Em aberto |
+| **M4 — Ações** | `http-tool`, ferramenta nativa `collect_lead`, confirmação determinística de ações sensíveis, segundo provedor de LLM com fallback, auditoria de execução | Agendamento, consulta de pedidos, qualificação de leads | **Entregue** (tag `m4-acoes`) |
 | **M5 — Operação** | API de administração da KB, métricas, jobs de retenção/LGPD, alertas, compose de produção | Entrega profissional com manutenção mensal | Em aberto |
 
 ---
