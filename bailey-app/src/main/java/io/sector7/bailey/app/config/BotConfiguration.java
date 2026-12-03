@@ -7,9 +7,11 @@ import io.sector7.bailey.core.pipeline.BotConfig;
 import io.sector7.bailey.core.pipeline.GuardrailLimits;
 import io.sector7.bailey.core.port.ToolPort;
 import org.jspecify.annotations.Nullable;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.core.simple.JdbcClient;
 
 import java.time.DayOfWeek;
 import java.time.LocalTime;
@@ -24,6 +26,18 @@ import java.util.Set;
 @Configuration
 @EnableConfigurationProperties(BotProperties.class)
 public class BotConfiguration {
+
+    /**
+     * Condicional ao Flyway real (mesmo padrão de {@code SchedulerConfiguration},
+     * ADR 0002): contextos de teste sem schema migrado (H2,
+     * {@code spring.flyway.enabled=false}) não têm a tabela {@code bots} -
+     * sem essa condição, {@link BotBootstrap#run} falharia neles.
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "spring.flyway", name = "enabled", havingValue = "true")
+    public BotBootstrap botBootstrap(JdbcClient jdbcClient, BotProperties properties) {
+        return new BotBootstrap(jdbcClient, properties);
+    }
 
     @Bean
     public BotConfig botConfig(BotProperties properties, List<ToolPort> botTools) {

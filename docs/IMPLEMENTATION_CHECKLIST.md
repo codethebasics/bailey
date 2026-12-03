@@ -131,6 +131,12 @@ resumos diferentes.
       `feature/infra-datasource-config`
 - [x] Validar `docker-compose` local de ponta a ponta —
       `feature/infra-docker-validation`
+- [x] **(item novo, pós-tag `m6-provisionamento`)** `BotBootstrap`:
+      `bots` nunca teve nenhum mecanismo de seed — achado rodando o
+      smoke test real de `docs/PROVISIONING_RUNBOOK.md` contra
+      `docker-compose`, a primeira mensagem de uma instância nova
+      falhava com violação de FK antes de qualquer conversa existir —
+      `feature/app-bot-bootstrap`
 
 ## 5. Entrega do marco M1 (Cérebro)
 
@@ -3016,6 +3022,34 @@ código sem depender da sessão de chat que o gerou.
     campos certos quando habilitado; `ProductionApplicationYmlTest`
     ganha as mesmas asserções de regra 11 (segredo só por env var) e
     de desabilitado-por-padrão já aplicadas ao WhatsApp Cloud API.
+
+### `feature/app-bot-bootstrap` (M1, pós-tag `m6-provisionamento`)
+
+- **Motivo:** rodando o smoke test real de `docs/PROVISIONING_RUNBOOK.md`
+  contra `docker-compose` (chaves reais de Anthropic/OpenAI, não
+  Testcontainers) - a primeira mensagem de uma instância nova falhava
+  com `violates foreign key constraint "conversations_bot_id_fkey"`.
+  `bots` nunca teve nenhum mecanismo de seed desde o M1 (`feature/bot-config-m1`
+  já previa isso: "carregar de verdade da tabela bots é M5" - nunca
+  foi, nem em M5 nem em M6, porque `bots` não é lida pela aplicação em
+  lugar nenhum, só existe como âncora de FK).
+- **Resolve:**
+  - `BotBootstrap` (novo, `ApplicationRunner`): garante uma linha em
+    `bots` para `BotProperties.id()` no boot, `ON CONFLICT (id) DO
+    NOTHING` (não sobrescreve um nome já definido manualmente).
+    Diferente de `ApiKeyBootstrap`: sempre roda, sem flag de opt-in -
+    não cria segredo nenhum, só espelha a config que já existe.
+    Condicional a `spring.flyway.enabled=true` (mesmo padrão de
+    `SchedulerConfiguration`, ADR 0002) - contextos de teste com H2 e
+    Flyway desligado não têm a tabela `bots`.
+  - `FlywayAutoConfigurationTest`: assert de `bots` vazio após o boot
+    virou assert de 1 linha - o teste provava corretamente o
+    comportamento *antigo* (nada semeava `bots`), precisou ser
+    atualizado para o novo.
+  - `docs/PROVISIONING_RUNBOOK.md`: passo 3 (subir a instância) agora
+    menciona `BotBootstrap` explicitamente junto do Flyway.
+  - Testes: `BotBootstrapTest` (Testcontainers Postgres real - insere
+    quando não existe, não sobrescreve um nome já existente).
 
 ---
 
