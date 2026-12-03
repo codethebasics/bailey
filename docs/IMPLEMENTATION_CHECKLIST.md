@@ -310,6 +310,101 @@ lê os eventos pendentes e entrega por HTTP a quem assinou.
 
 ---
 
+## 16. M4 — Core: confirmação de ações sensíveis
+
+> **Achado ao planejar**: o loop de ferramentas do `Agent`
+> (`ToolPort`/`ToolCallRequest`/`ToolResult`, `maxToolIterations`) já existe
+> desde o M1, adiantado — mas é código adormecido: `AnthropicLlmPort` nunca
+> passa `request.tools()` pro LLM nem preenche `LlmResponse.toolCalls()`
+> (sempre vazio). E mesmo o loop que já existe não fecha o ciclo de
+> confirmação: uma ferramenta com `requiresConfirmation()=true` nunca é
+> executada, nem depois do usuário responder "sim" ao convite do LLM — não
+> há estado que ligue a pergunta à resposta. Decisão tomada com o usuário:
+> confirmação determinística via Políticas (não o LLM se autoconfirmando).
+
+- [x] `ConversationStore` ganha `savePendingToolCall`/`takePendingToolCall`
+      (ler-e-limpar uma única vez, mesmo padrão de
+      `pending_callback_url`/`V10`; aqui `V11`, duas colunas — nome e
+      input — porque precisam ser lidas/limpas juntas) — implementado em
+      `InMemoryConversationStore` (core), `FakeConversationStore`
+      (`bailey-test-support`) e `PostgresConversationStore` —
+      `feature/pipeline-tool-confirmation`
+- [x] `AgentResult.Responded` passa a carregar as chamadas de ferramenta
+      propostas que exigiam confirmação e não foram executadas
+      (`pendingConfirmations`) — `Agent` já as filtra do loop, só não as
+      expunha antes — mesma branch acima
+- [x] `HandleInboundMessage`: ao receber um `AgentResult.Responded` com
+      `pendingConfirmations` não vazio, persiste a última via
+      `savePendingToolCall` (mesma simplificação de "um pendente por vez"
+      já usada em `pending_callback_url`) — mesma branch acima
+- [x] Novos `PolicyDecision.ConfirmToolCall`/`DeclineToolCall`: `Policies`
+      consulta `takePendingToolCall` no início da avaliação — se houver um
+      pendente, consome (resposta só vale uma vez) e classifica a mensagem
+      como afirmativa/negativa/ambígua (ambígua conta como recusa — ação
+      sensível nunca executa por omissão) — mesma branch acima
+- [x] `HandleInboundMessage`: novo branch no `switch` para
+      `ConfirmToolCall` — executa a ferramenta de verdade
+      (`config.tools()`, por nome) e chama o `Agent` de novo com o
+      resultado já na história (mesmo padrão do loop de auto-execução, só
+      que disparado pela confirmação do usuário em vez de automático);
+      `DeclineToolCall` despacha uma mensagem fixa de cancelamento, sem
+      chamar o LLM — mesma branch acima
+
+## 17. M4 — Adapters: ativa chamada de ferramentas no LlmPort
+
+- [ ] `AnthropicLlmPort`: `OUTPUT_SCHEMA` ganha `tool_calls` (array de
+      `{tool_name, input}`); ferramentas disponíveis (`request.tools()`)
+      entram descritas no prompt (nome, descrição, JSON Schema de
+      entrada) — mesmo mecanismo de saída estruturada já usado (Claude
+      não usa `tool_use` nativo aqui, ver nota existente na classe), não
+      o tool-calling nativo do Claude — `feature/adapter-llm-tool-calling`
+
+## 18. M4 — Adapters: `http-tool` e ferramentas nativas
+
+- [ ] `HttpToolPort` (genérica, `bailey-adapters`): configurada só por
+      dados (nome, descrição, JSON Schema de entrada, URL, método,
+      headers com segredo por referência, timeout, `requiresConfirmation`);
+      `RestClient` com timeout/retry (Resilience4j, ARCHITECTURE.md seção
+      13) — `feature/adapter-http-tool`
+- [ ] Ferramentas nativas (core, `ToolPort`): `collect_lead` (emite
+      `lead.qualified`), `schedule_followup` — `request_handoff` native
+      tool fica de fora por já existir um caminho determinístico
+      equivalente (`PolicyDecision.RequestHandoff`/palavra-chave); avaliar
+      se vale a pena só se um caso real pedir o Agente decidir o
+      transbordo por conta própria — `feature/pipeline-native-tools`
+
+## 19. M4 — Adapters: segundo provedor de LLM com fallback
+
+- [ ] `OpenAiLlmPort` (segundo provedor, mesmo contrato `LlmPort`) +
+      composição com fallback configurável (`bailey.bot.llm.fallback.*`):
+      se o provedor primário falhar (erro transiente, HTTP 5xx, timeout),
+      tenta o fallback antes de propagar — `feature/adapter-llm-fallback`
+
+## 20. M4 — App: auditoria, configuração de ferramentas por bot e limites
+
+- [ ] Migração `tool_calls` (ARCHITECTURE.md seção 15: entrada, saída,
+      duração, status) + `ToolPort`s compostos auditam cada execução —
+      `feature/app-tool-calls-audit`
+- [ ] Carregar `tools:` do YAML/config do bot em `BotConfig.tools()`
+      (seção 14 do `ARCHITECTURE.md`: `collect_lead` por nome, `http` por
+      dados) — `feature/app-bot-tools-config`
+- [ ] Allow-list por bot (só ferramentas listadas no `tools:` do bot
+      entram em `BotConfig.tools()` — já é consequência do item acima,
+      não é mecanismo novo) e limite de chamadas por turno (já existe:
+      `maxToolIterations`, confirmar que está exposto na config do bot)
+      — mesma branch acima
+
+## 21. Entrega do marco M4 (Ações)
+
+- [ ] Teste de ponta a ponta: um turno usa `http-tool` sem confirmação,
+      outro propõe uma ferramenta sensível, usuário confirma na mensagem
+      seguinte e a ferramenta executa de verdade — `feature/e2e-m4-acoes`
+- [ ] Revisar `AGENTS.md`/`ARCHITECTURE.md`: marcar M4 como entregue,
+      abrir decisões em aberto relevantes como ADR
+- [ ] Criar a tag `m4-acoes` (ver "Tags de entrega" abaixo)
+
+---
+
 ## Tags de entrega (marcos M1–M5)
 
 Uma tag só é criada quando um **marco inteiro do roadmap** (`AGENTS.md` —
@@ -2151,6 +2246,56 @@ código sem depender da sessão de chat que o gerou.
       consolida as decisões do modo `callback` (origem do
       `callback_url`, segredo único por instância, sem retentativa) e
       documenta a correção do debounce feita no addendum acima.
+
+### `feature/pipeline-tool-confirmation` (M4, seção 16 — confirmação de ações sensíveis)
+
+- **Motivo:** ao planejar o M4, descoberta de que o loop de ferramentas
+  do `Agent` (`ToolPort`/`ToolCallRequest`/`ToolResult`,
+  `maxToolIterations`) já existia desde o M1, adiantado — mas uma
+  ferramenta com `requiresConfirmation()=true` nunca era executada, nem
+  depois do usuário responder "sim" ao convite do LLM: não havia estado
+  nenhum ligando a pergunta à resposta. Pergunta feita ao usuário (3
+  opções: confirmação determinística via Políticas, o LLM se
+  autoconfirmando, ou adiar); escolhido confirmação determinística — o
+  núcleo decide se houve confirmação, não o LLM (AGENTS.md regra 10).
+- **Resolve:**
+  - `ConversationStore` ganha `savePendingToolCall`/`takePendingToolCall`
+    (ler-e-limpar uma única vez, mesmo padrão de `pending_callback_url`) —
+    implementado em `InMemoryConversationStore` (core),
+    `FakeConversationStore` (`bailey-test-support`) e
+    `PostgresConversationStore` (`V11__conversations_pending_tool_call.sql`,
+    duas colunas — `pending_tool_name`/`pending_tool_input` — em vez de
+    uma genérica, porque precisam ser lidas/limpas juntas; mesmo motivo
+    de duas colunas em vez de uma só já usado antes neste projeto).
+  - `AgentResult.Responded` ganha `pendingConfirmations()`: as chamadas
+    de ferramenta que o LLM propôs e que `Agent` já filtrava do loop de
+    auto-execução, agora expostas em vez de simplesmente descartadas.
+  - `PolicyDecision` ganha `ConfirmToolCall`/`DeclineToolCall`:
+    `Policies.evaluate()` consulta `takePendingToolCall` bem no início
+    (depois do estado da conversa/opt-out, antes de qualquer outra
+    palavra-chave) — se houver um pendente, consome e classifica a
+    mensagem contra uma lista fixa de palavras afirmativas ("sim",
+    "confirmo", "confirmar", "pode", "isso", "ok"); qualquer outra coisa
+    (incluindo silêncio ambíguo) conta como recusa — uma ação sensível
+    nunca executa por omissão.
+  - `HandleInboundMessage`: `handleAgentResult` persiste a última
+    `pendingConfirmation` quando o `Responded` trouxer alguma (mesma
+    simplificação de "um pendente por vez" já usada para
+    `pending_callback_url`); novo branch do `switch` para
+    `ConfirmToolCall` (`executeConfirmedTool`) executa a ferramenta de
+    verdade (`config.tools()`, por nome) e chama o `Agent` de novo com o
+    resultado já na história (`LlmRole.TOOL`) — mesmo padrão do loop de
+    auto-execução, só que disparado pela confirmação explícita do
+    usuário; `DeclineToolCall` despacha uma mensagem fixa de
+    cancelamento, sem chamar o LLM. Decisão imediata (não represada pelo
+    Buffer): resposta deliberada a um convite específico, não a rajada
+    de mensagens picadas que o debounce resolve.
+  - Testes em toda camada tocada: `AgentTest` (pendingConfirmations
+    exposto/vazio), `PoliciesTest` (confirma/recusa, consumo único),
+    `HandleInboundMessageTest` (proposta não executa, confirmação
+    executa e reconsulta o LLM, recusa não executa nem chama o LLM de
+    novo), `FakeConversationStoreTest`/`PostgresConversationStoreTest`
+    (save/take do pendente).
 
 ---
 

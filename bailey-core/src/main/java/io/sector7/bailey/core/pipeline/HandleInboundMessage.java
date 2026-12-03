@@ -13,6 +13,10 @@ import io.sector7.bailey.core.domain.ReplyPart;
 import io.sector7.bailey.core.port.ConversationStore;
 import io.sector7.bailey.core.port.LlmMessage;
 import io.sector7.bailey.core.port.LlmRole;
+import io.sector7.bailey.core.port.ToolCallRequest;
+import io.sector7.bailey.core.port.ToolContext;
+import io.sector7.bailey.core.port.ToolPort;
+import io.sector7.bailey.core.port.ToolResult;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Clock;
@@ -35,6 +39,7 @@ public final class HandleInboundMessage {
     private static final String TRANSBORDO_ACK = "Vou te transferir para um atendente, só um momento.";
     private static final String NAO_SEI_MESSAGE = "Não tenho essa informação com certeza. Vou te transferir para um atendente.";
     private static final String SAFE_FALLBACK_MESSAGE = "Desculpa, não consegui te ajudar agora. Vou te transferir para um atendente.";
+    private static final String TOOL_DECLINED_MESSAGE = "Tudo bem, não vou seguir com essa ação.";
 
     private final Ingest ingest;
     private final Policies policies;
@@ -150,7 +155,36 @@ public final class HandleInboundMessage {
             case PolicyDecision.Continue ignored -> bufferingEnabled
                     ? deferToBuffer(conversation, callbackUrl)
                     : Optional.of(runAgent(resolvedMessage, conversation, config, 0));
+            case PolicyDecision.ConfirmToolCall confirm -> Optional.of(
+                    executeConfirmedTool(confirm.call(), resolvedMessage, conversation, config));
+            case PolicyDecision.DeclineToolCall ignored -> Optional.of(dispatchReply(
+                    resolvedMessage, conversation, List.of(new ReplyPart.Text(TOOL_DECLINED_MESSAGE)), null, List.of()));
         };
+    }
+
+    /**
+     * Executa de verdade a ferramenta que o usuario confirmou
+     * (feature/pipeline-tool-confirmation, M4) e reconsulta o Agente com o
+     * resultado na historia - mesmo padrao do loop de auto-execucao
+     * (Agent#generate), so que disparado pela confirmacao explicita do
+     * usuario em vez de automatico. Decisao imediata, nao represada pelo
+     * Buffer: e uma resposta deliberada a um convite especifico, nao a
+     * rajada de mensagens picadas que o debounce existe para resolver.
+     */
+    private OutboundReply executeConfirmedTool(
+            ToolCallRequest call, InboundMessage message, Conversation conversation, BotConfig config) {
+        ToolPort tool = findTool(config.tools(), call.toolName()).orElseThrow(() -> new IllegalStateException(
+                "Ferramenta confirmada \"" + call.toolName() + "\" nao esta mais habilitada para este bot"));
+        ToolResult result = tool.execute(call.inputJson(), new ToolContext(message.botId(), conversation.id()));
+
+        AgentRequest request = buildAgentRequest(message, conversation, config, false,
+                List.of(new LlmMessage(LlmRole.TOOL, result.outputJson())));
+        AgentResult agentResult = agent.generate(request);
+        return handleAgentResult(agentResult, message, conversation, config, 0);
+    }
+
+    private static Optional<ToolPort> findTool(List<ToolPort> tools, String name) {
+        return tools.stream().filter(tool -> tool.name().equals(name)).findFirst();
     }
 
     private Optional<OutboundReply> deferToBuffer(Conversation conversation, @Nullable String callbackUrl) {
@@ -217,7 +251,7 @@ public final class HandleInboundMessage {
     }
 
     private OutboundReply runAgent(InboundMessage message, Conversation conversation, BotConfig config, int retryCount) {
-        AgentRequest request = buildAgentRequest(message, conversation, config, retryCount > 0);
+        AgentRequest request = buildAgentRequest(message, conversation, config, retryCount > 0, List.of());
         AgentResult result = agent.generate(request);
         return handleAgentResult(result, message, conversation, config, retryCount);
     }
@@ -233,6 +267,10 @@ public final class HandleInboundMessage {
         }
 
         AgentResult.Responded responded = (AgentResult.Responded) result;
+        if (!responded.pendingConfirmations().isEmpty()) {
+            List<ToolCallRequest> pending = responded.pendingConfirmations();
+            store.savePendingToolCall(conversation.id(), pending.get(pending.size() - 1));
+        }
         GuardrailResult guardrailResult = guardrails.evaluate(responded, config.strictKnowledge(), config.guardrailLimits());
 
         if (guardrailResult instanceof GuardrailResult.Approved approved) {
@@ -265,13 +303,15 @@ public final class HandleInboundMessage {
                 .build());
     }
 
-    private AgentRequest buildAgentRequest(InboundMessage message, Conversation conversation, BotConfig config, boolean corrective) {
+    private AgentRequest buildAgentRequest(InboundMessage message, Conversation conversation, BotConfig config,
+                                            boolean corrective, List<LlmMessage> extraHistory) {
         List<LlmMessage> history = new ArrayList<>();
         if (corrective) {
             history.add(new LlmMessage(LlmRole.SYSTEM,
                     "A resposta anterior foi rejeitada pelos guardrails. Responda novamente respeitando os "
                             + "limites de tamanho e quantidade de mensagens e, sem evidencia suficiente na base, diga que nao sabe."));
         }
+        history.addAll(extraHistory);
         return AgentRequest.builder()
                 .botId(message.botId())
                 .conversationId(conversation.id())

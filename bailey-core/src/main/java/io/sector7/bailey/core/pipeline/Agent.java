@@ -57,7 +57,11 @@ public final class Agent {
                     .toList();
 
             if (executable.isEmpty() || iterations >= request.maxToolIterations()) {
-                return new AgentResult.Responded(response.messages(), response.confidence(), response.handoff());
+                List<ToolCallRequest> pendingConfirmations = response.toolCalls().stream()
+                        .filter(call -> requiresConfirmation(request.tools(), call))
+                        .toList();
+                return new AgentResult.Responded(
+                        response.messages(), response.confidence(), response.handoff(), pendingConfirmations);
             }
 
             for (ToolCallRequest call : executable) {
@@ -72,6 +76,12 @@ public final class Agent {
     private static boolean isAutoExecutable(List<ToolPort> tools, ToolCallRequest call) {
         return findTool(tools, call.toolName())
                 .map(tool -> !tool.requiresConfirmation())
+                .orElse(false);
+    }
+
+    private static boolean requiresConfirmation(List<ToolPort> tools, ToolCallRequest call) {
+        return findTool(tools, call.toolName())
+                .map(ToolPort::requiresConfirmation)
                 .orElse(false);
     }
 

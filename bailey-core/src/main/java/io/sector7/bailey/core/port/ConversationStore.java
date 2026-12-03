@@ -95,4 +95,21 @@ public interface ConversationStore {
      * proxima leitura acidental).
      */
     Optional<String> takePendingCallbackUrl(ConversationId conversationId);
+
+    /**
+     * Guarda a chamada de ferramenta proposta pelo Agente que exigia
+     * confirmacao explicita do usuario (ToolPort#requiresConfirmation,
+     * feature/pipeline-tool-confirmation) - sobrescreve qualquer pendente
+     * anterior (uma conversa so tem uma confirmacao pendente por vez,
+     * mesma simplificacao de {@link #savePendingCallbackUrl}).
+     */
+    void savePendingToolCall(ConversationId conversationId, ToolCallRequest call);
+
+    /**
+     * Le e limpa a chamada de ferramenta pendente de confirmacao desta
+     * conversa, se alguma foi guardada - leitura unica: a proxima mensagem
+     * do usuario so vale como confirmacao/recusa uma vez, nao fica
+     * respondivel indefinidamente.
+     */
+    Optional<ToolCallRequest> takePendingToolCall(ConversationId conversationId);
 }

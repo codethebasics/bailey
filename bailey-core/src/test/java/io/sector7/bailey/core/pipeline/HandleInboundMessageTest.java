@@ -378,4 +378,66 @@ class HandleInboundMessageTest {
         assertThat(result.get().messages()).containsExactly(new ReplyPart.Text("Recebido!"));
         assertThat(llm.callCount()).isEqualTo(1);
     }
+
+    @Test
+    void aSensitiveToolProposalIsNotExecutedAndIsPersistedAsAPendingConfirmation() {
+        knowledge.withChunks(List.of(new KnowledgeChunk("doc-1", "info", 0.9, java.util.Map.of())));
+        StubTool sensitiveTool = new StubTool("cancelar_consulta", true);
+        io.sector7.bailey.core.port.ToolCallRequest call =
+                new io.sector7.bailey.core.port.ToolCallRequest("cancelar_consulta", "{\"id\":\"42\"}");
+        llm.willReturn(new LlmResponse(
+                List.of(new ReplyPart.Text("Posso cancelar sua consulta de quarta?")), List.of(call), 0.8, null));
+
+        Optional<OutboundReply> result = handler.handle(
+                message("msg-1", "quero cancelar minha consulta"), "trace-1",
+                baseConfig().tools(List.of(sensitiveTool)).build());
+
+        assertThat(result).isPresent();
+        assertThat(result.get().messages()).containsExactly(new ReplyPart.Text("Posso cancelar sua consulta de quarta?"));
+        assertThat(sensitiveTool.executionCount()).isZero();
+        Conversation conversation = store.findOrCreateConversation(botId, store.findOrCreateContact(botId, contactRef), source);
+        assertThat(store.takePendingToolCall(conversation.id())).contains(call);
+    }
+
+    @Test
+    void confirmingAPendingToolCallExecutesItAndRunsTheAgentAgainWithTheResult() {
+        knowledge.withChunks(List.of(new KnowledgeChunk("doc-1", "info", 0.9, java.util.Map.of())));
+        StubTool sensitiveTool = new StubTool("cancelar_consulta", true);
+        io.sector7.bailey.core.port.ToolCallRequest call =
+                new io.sector7.bailey.core.port.ToolCallRequest("cancelar_consulta", "{\"id\":\"42\"}");
+        llm.willReturn(
+                new LlmResponse(List.of(new ReplyPart.Text("Posso cancelar sua consulta de quarta?")), List.of(call), 0.8, null),
+                new LlmResponse(List.of(new ReplyPart.Text("Pronto, cancelada!")), List.of(), 0.9, null));
+        BotConfig config = baseConfig().tools(List.of(sensitiveTool)).build();
+        handler.handle(message("msg-1", "quero cancelar minha consulta"), "trace-1", config);
+
+        Optional<OutboundReply> result = handler.handle(message("msg-2", "sim"), "trace-2", config);
+
+        assertThat(result).isPresent();
+        assertThat(result.get().messages()).containsExactly(new ReplyPart.Text("Pronto, cancelada!"));
+        assertThat(sensitiveTool.executionCount()).isEqualTo(1);
+        assertThat(llm.callCount()).isEqualTo(2);
+        Conversation conversation = store.findOrCreateConversation(botId, store.findOrCreateContact(botId, contactRef), source);
+        assertThat(store.takePendingToolCall(conversation.id())).isEmpty();
+    }
+
+    @Test
+    void decliningAPendingToolCallDispatchesAFixedMessageWithoutExecutingItOrCallingTheLlmAgain() {
+        knowledge.withChunks(List.of(new KnowledgeChunk("doc-1", "info", 0.9, java.util.Map.of())));
+        StubTool sensitiveTool = new StubTool("cancelar_consulta", true);
+        io.sector7.bailey.core.port.ToolCallRequest call =
+                new io.sector7.bailey.core.port.ToolCallRequest("cancelar_consulta", "{\"id\":\"42\"}");
+        llm.willReturn(new LlmResponse(
+                List.of(new ReplyPart.Text("Posso cancelar sua consulta de quarta?")), List.of(call), 0.8, null));
+        BotConfig config = baseConfig().tools(List.of(sensitiveTool)).build();
+        handler.handle(message("msg-1", "quero cancelar minha consulta"), "trace-1", config);
+
+        Optional<OutboundReply> result = handler.handle(message("msg-2", "não, deixa"), "trace-2", config);
+
+        assertThat(result).isPresent();
+        assertThat(sensitiveTool.executionCount()).isZero();
+        assertThat(llm.callCount()).isEqualTo(1);
+        Conversation conversation = store.findOrCreateConversation(botId, store.findOrCreateContact(botId, contactRef), source);
+        assertThat(store.takePendingToolCall(conversation.id())).isEmpty();
+    }
 }

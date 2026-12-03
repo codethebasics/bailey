@@ -13,6 +13,7 @@ import io.sector7.bailey.core.domain.SourceRef;
 import io.sector7.bailey.core.port.ConversationStore;
 import io.sector7.bailey.core.port.HandoffTicket;
 import io.sector7.bailey.core.port.OptimisticLockException;
+import io.sector7.bailey.core.port.ToolCallRequest;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -38,6 +39,7 @@ final class InMemoryConversationStore implements ConversationStore {
     private final Map<ConversationId, Integer> consumedCountByConversation = new HashMap<>();
     private final Map<ConversationId, HandoffTicket> handoffTicketByConversation = new HashMap<>();
     private final Map<ConversationId, String> pendingCallbackUrlByConversation = new HashMap<>();
+    private final Map<ConversationId, ToolCallRequest> pendingToolCallByConversation = new HashMap<>();
 
     @Override
     public Optional<OutboundReply> findIdempotentReply(BotId botId, SourceRef source, String messageId) {
@@ -143,6 +145,16 @@ final class InMemoryConversationStore implements ConversationStore {
     @Override
     public Optional<String> takePendingCallbackUrl(ConversationId conversationId) {
         return Optional.ofNullable(pendingCallbackUrlByConversation.remove(conversationId));
+    }
+
+    @Override
+    public void savePendingToolCall(ConversationId conversationId, ToolCallRequest call) {
+        pendingToolCallByConversation.put(conversationId, call);
+    }
+
+    @Override
+    public Optional<ToolCallRequest> takePendingToolCall(ConversationId conversationId) {
+        return Optional.ofNullable(pendingToolCallByConversation.remove(conversationId));
     }
 
     List<InboundMessage> messagesOf(ConversationId conversationId) {

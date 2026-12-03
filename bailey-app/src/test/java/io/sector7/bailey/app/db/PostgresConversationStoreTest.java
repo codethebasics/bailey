@@ -288,6 +288,27 @@ class PostgresConversationStoreTest {
     }
 
     @Test
+    void takePendingToolCallIsEmptyWhenNoneWasSaved() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+
+        assertThat(store.takePendingToolCall(conversation.id())).isEmpty();
+    }
+
+    @Test
+    void savedPendingToolCallCanBeTakenOnceByTheSameConversation() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+        io.sector7.bailey.core.port.ToolCallRequest call =
+                new io.sector7.bailey.core.port.ToolCallRequest("cancelar_consulta", "{\"id\":\"42\"}");
+
+        store.savePendingToolCall(conversation.id(), call);
+
+        assertThat(store.takePendingToolCall(conversation.id())).contains(call);
+        assertThat(store.takePendingToolCall(conversation.id())).isEmpty();
+    }
+
+    @Test
     void idempotentReplyIsScopedByBotAndSourceKindAndMessageId() {
         OutboundReply reply = new OutboundReply(
                 io.sector7.bailey.core.domain.ConversationId.newId(), List.of(), null, List.of());
