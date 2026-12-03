@@ -8,9 +8,13 @@ import java.util.Map;
 
 /**
  * Configuracao de um unico bot por instancia, lida de application.yml
- * (prefixo bailey.bot). M1 e single-bot de proposito - ver
- * docs/IMPLEMENTATION_CHECKLIST.md para o porque de carregar de verdade da
- * tabela `bots` (varios bots, versionado) ficar para M5.
+ * (prefixo bailey.bot) - um record, nao uma lista/mapa, entao nao da
+ * pra "aninhar" um segundo bot aqui. Essa e a forma definitiva, nao um
+ * estado transitorio do M1: carregar bots de uma tabela em runtime foi
+ * considerado e descartado (ADR 0011,
+ * docs/adr/0011-saas-via-n-instancias-isoladas-nao-multi-tenant.md) -
+ * escalar para N agentes e feito rodando N instancias da Bailey, cada
+ * uma com seu proprio application.yml/banco.
  */
 @ConfigurationProperties(prefix = "bailey.bot")
 public record BotProperties(
@@ -45,8 +49,10 @@ public record BotProperties(
      * ARCHITECTURE.md: {@code @ConfigurationProperties} não faz bind de
      * uma lista cujos itens mudam de forma item a item sem código de
      * desserialização próprio - decidido ao implementar, não documentado
-     * lá (o loader por arquivo `bots/<bot_id>.yaml`, com um formato mais
-     * livre, é M5 - ver IMPLEMENTATION_CHECKLIST.md).
+     * lá. Config de agente por arquivo externo (formato mais livre que
+     * `application.yml`) existe desde M6 via `spring.config.additional-location`
+     * (ver docker-compose.yml, docs/PROVISIONING_RUNBOOK.md) - continua
+     * um bot por arquivo/instância, não um loader multi-bot.
      */
     public record Tools(@Nullable List<String> nativeTools, @Nullable List<Http> http) {
 

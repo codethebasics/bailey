@@ -56,8 +56,15 @@ management:
       probes:
         enabled: true
 
-# Configuracao do unico bot desta instancia (M1). Carregar varios bots da
-# tabela `bots` e M5 - ver docs/IMPLEMENTATION_CHECKLIST.md.
+# Configuracao do unico bot desta instancia. Essa secao vincula um unico
+# BotProperties (record, nao lista) - nao da pra "aninhar" um segundo bot
+# aqui. Escalar para N agentes e feito rodando N instancias da Bailey
+# (cada uma com seu proprio application.yml/.env/banco), nao multi-bot
+# dentro de uma instancia so - decisao registrada na ADR 0011
+# (docs/adr/0011-saas-via-n-instancias-isoladas-nao-multi-tenant.md).
+# A tabela `bots` no banco nao e um registro multi-bot: e so uma ancora
+# de integridade referencial (FK de conversations/outbox_events/etc.),
+# nunca lida pela aplicacao - ver BotBootstrap.
 bailey:
   pipeline:
     # Debounce do Buffer (ARCHITECTURE.md secao 6.2 - padrao de 4 a 8s;
