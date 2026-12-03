@@ -3,6 +3,8 @@ package io.sector7.bailey.adapters.events.webhook;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.sector7.bailey.core.port.AlertPort;
+import org.jspecify.annotations.Nullable;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.web.client.RestClient;
@@ -60,12 +62,16 @@ public final class WebhookDeliveryJob {
     private final RestClient restClient;
     private final ObjectMapper objectMapper;
     private final Clock clock;
+    private final @Nullable AlertPort alertPort;
 
-    public WebhookDeliveryJob(JdbcClient jdbcClient, RestClient restClient, ObjectMapper objectMapper, Clock clock) {
+    /** @param alertPort {@code @Nullable} - sem AlertPort configurado na instância, entregas que caem na DLQ só são registradas no banco (status 'dead'), sem notificação externa. */
+    public WebhookDeliveryJob(JdbcClient jdbcClient, RestClient restClient, ObjectMapper objectMapper, Clock clock,
+                               @Nullable AlertPort alertPort) {
         this.jdbcClient = Objects.requireNonNull(jdbcClient, "jdbcClient");
         this.restClient = Objects.requireNonNull(restClient, "restClient");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.alertPort = alertPort;
     }
 
     public void run() {
@@ -187,6 +193,11 @@ public final class WebhookDeliveryJob {
                     .param("error", error)
                     .param("id", delivery.deliveryId())
                     .update();
+            if (alertPort != null) {
+                alertPort.alert("Entrega de webhook esgotou as tentativas",
+                        "Evento " + delivery.eventId() + " (" + delivery.eventType() + ") do bot " + delivery.botId()
+                                + " caiu na DLQ após " + nextAttemptNumber + " tentativas. Último erro: " + error);
+            }
             return;
         }
 

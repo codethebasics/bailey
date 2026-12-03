@@ -1,8 +1,10 @@
 package io.sector7.bailey.adapters.llm;
 
+import io.sector7.bailey.core.port.AlertPort;
 import io.sector7.bailey.core.port.LlmPort;
 import io.sector7.bailey.core.port.LlmRequest;
 import io.sector7.bailey.core.port.LlmResponse;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -28,19 +30,31 @@ public final class FallbackLlmPort implements LlmPort {
 
     private final LlmPort primary;
     private final LlmPort fallback;
+    private final @Nullable AlertPort alertPort;
 
-    public FallbackLlmPort(LlmPort primary, LlmPort fallback) {
+    /** @param alertPort {@code @Nullable} - sem AlertPort configurado na instância, o esgotamento dos dois provedores só é logado (ver catch abaixo). */
+    public FallbackLlmPort(LlmPort primary, LlmPort fallback, @Nullable AlertPort alertPort) {
         this.primary = Objects.requireNonNull(primary, "primary");
         this.fallback = Objects.requireNonNull(fallback, "fallback");
+        this.alertPort = alertPort;
     }
 
     @Override
     public LlmResponse generate(LlmRequest request) {
         try {
             return primary.generate(request);
-        } catch (RuntimeException e) {
-            log.warn("Provedor principal de LLM falhou, tentando o fallback: {}", e.getMessage());
-            return fallback.generate(request);
+        } catch (RuntimeException primaryFailure) {
+            log.warn("Provedor principal de LLM falhou, tentando o fallback: {}", primaryFailure.getMessage());
+            try {
+                return fallback.generate(request);
+            } catch (RuntimeException fallbackFailure) {
+                if (alertPort != null) {
+                    alertPort.alert("LLM indisponível",
+                            "Provedor principal e fallback de LLM falharam. Principal: " + primaryFailure.getMessage()
+                                    + " | Fallback: " + fallbackFailure.getMessage());
+                }
+                throw fallbackFailure;
+            }
         }
     }
 }

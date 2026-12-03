@@ -4,6 +4,7 @@ import io.sector7.bailey.core.domain.ReplyPart;
 import io.sector7.bailey.core.port.LlmPort;
 import io.sector7.bailey.core.port.LlmRequest;
 import io.sector7.bailey.core.port.LlmResponse;
+import io.sector7.bailey.testsupport.FakeAlertPort;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -26,7 +27,7 @@ class FallbackLlmPortTest {
             throw new AssertionError("fallback nao deveria ser chamado");
         };
 
-        LlmResponse result = new FallbackLlmPort(primary, fallback).generate(request);
+        LlmResponse result = new FallbackLlmPort(primary, fallback, null).generate(request);
 
         assertThat(result).isEqualTo(primaryResponse);
         assertThat(fallbackCalls.get()).isZero();
@@ -40,7 +41,7 @@ class FallbackLlmPortTest {
         };
         LlmPort fallback = req -> fallbackResponse;
 
-        LlmResponse result = new FallbackLlmPort(primary, fallback).generate(request);
+        LlmResponse result = new FallbackLlmPort(primary, fallback, null).generate(request);
 
         assertThat(result).isEqualTo(fallbackResponse);
     }
@@ -54,8 +55,42 @@ class FallbackLlmPortTest {
             throw new IllegalStateException("fallback tambem fora do ar");
         };
 
-        assertThatThrownBy(() -> new FallbackLlmPort(primary, fallback).generate(request))
+        assertThatThrownBy(() -> new FallbackLlmPort(primary, fallback, null).generate(request))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("fallback tambem fora do ar");
+    }
+
+    @Test
+    void alertsWhenBothProvidersFail() {
+        LlmPort primary = req -> {
+            throw new IllegalStateException("provedor principal fora do ar");
+        };
+        LlmPort fallback = req -> {
+            throw new IllegalStateException("fallback tambem fora do ar");
+        };
+        FakeAlertPort alertPort = new FakeAlertPort();
+
+        assertThatThrownBy(() -> new FallbackLlmPort(primary, fallback, alertPort).generate(request))
+                .isInstanceOf(IllegalStateException.class);
+
+        assertThat(alertPort.alerts()).hasSize(1);
+        assertThat(alertPort.alerts().get(0).subject()).isEqualTo("LLM indisponível");
+        assertThat(alertPort.alerts().get(0).message())
+                .contains("provedor principal fora do ar")
+                .contains("fallback tambem fora do ar");
+    }
+
+    @Test
+    void doesNotAlertWhenThePrimarySucceeds() {
+        LlmResponse primaryResponse = new LlmResponse(List.of(new ReplyPart.Text("ok")), List.of(), 0.9, null);
+        LlmPort primary = req -> primaryResponse;
+        LlmPort fallback = req -> {
+            throw new AssertionError("fallback nao deveria ser chamado");
+        };
+        FakeAlertPort alertPort = new FakeAlertPort();
+
+        new FallbackLlmPort(primary, fallback, alertPort).generate(request);
+
+        assertThat(alertPort.alerts()).isEmpty();
     }
 }

@@ -13,6 +13,7 @@ import io.sector7.bailey.core.domain.ContactRef;
 import io.sector7.bailey.core.domain.Conversation;
 import io.sector7.bailey.core.domain.DomainEvent;
 import io.sector7.bailey.core.domain.SourceRef;
+import io.sector7.bailey.testsupport.FakeAlertPort;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -68,6 +69,7 @@ class WebhookDeliveryJobTest {
     private PostgresOutboxEventPublisher outbox;
     private Conversation conversation;
     private final BotId botId = new BotId("clinica-sorriso");
+    private final FakeAlertPort alertPort = new FakeAlertPort();
 
     @BeforeEach
     void setUp() {
@@ -84,7 +86,7 @@ class WebhookDeliveryJobTest {
 
         wireMock = new WireMockServer(0);
         wireMock.start();
-        job = new WebhookDeliveryJob(jdbcClient, RestClient.create(), objectMapper, CLOCK);
+        job = new WebhookDeliveryJob(jdbcClient, RestClient.create(), objectMapper, CLOCK, alertPort);
         subscriptions = new WebhookSubscriptionRepository(jdbcClient, objectMapper);
         outbox = new PostgresOutboxEventPublisher(jdbcClient, objectMapper);
 
@@ -184,6 +186,21 @@ class WebhookDeliveryJobTest {
 
         assertThat(deliveryStatus(eventId)).isEqualTo("dead");
         assertThat(((Number) deliveryRow(eventId).get("attempts")).intValue()).isEqualTo(WebhookDeliveryJob.MAX_ATTEMPTS);
+    }
+
+    @Test
+    void alertsWhenADeliveryIsMovedToTheDeadLetterQueue() {
+        wireMock.stubFor(post(urlEqualTo("/hooks")).willReturn(aResponse().withStatus(500)));
+        subscriptions.create(botId, wireMock.baseUrl() + "/hooks", SECRET, List.of("handoff.requested"));
+        UUID eventId = publishEvent("handoff.requested", Map.of());
+
+        for (int i = 0; i < WebhookDeliveryJob.MAX_ATTEMPTS; i++) {
+            job.run();
+            forceDeliveryDueNow(eventId);
+        }
+
+        assertThat(alertPort.alerts()).hasSize(1);
+        assertThat(alertPort.alerts().get(0).message()).contains(eventId.toString(), "handoff.requested", botId.value());
     }
 
     private void forceDeliveryDueNow(UUID eventId) {
