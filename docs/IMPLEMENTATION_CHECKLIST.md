@@ -473,10 +473,14 @@ lê os eventos pendentes e entrega por HTTP a quem assinou.
 
 ## 23. M5 — Adapters: `AlertPort` real e consultas de retenção/LGPD no Postgres
 
-- [ ] Um `AlertPort` real — e-mail (Spring Mail) ou Telegram (API HTTP
-      simples, sem SDK) — decidir qual ao implementar: Telegram não
-      exige infraestrutura de SMTP e já segue o padrão de
-      `RestClient`+WireMock deste projeto — `feature/adapter-alert-telegram`
+- [x] `TelegramAlertPort` (`bailey-adapters/alert/telegram`): `POST
+      https://api.telegram.org/bot<token>/sendMessage`, sem SDK — API
+      HTTP simples o bastante pra não justificar uma dependência nova
+      (AGENTS.md regra 15); `baseUrl` parametrizado (não fixo) pra
+      WireMock testar sem tocar a API real. Preferida a e-mail (Spring
+      Mail): sem infraestrutura de SMTP pra configurar. Sem
+      retentativa: se o próprio alerta falhar, só loga (é o canal de
+      última instância) — `feature/adapter-alert-telegram`
 - [x] `ConversationStore` ganha os métodos reais de purge por idade
       (`purgeMessagesOlderThan`), export/delete por contato
       (`exportContactData`/`deleteContactData`) e contagem de mensagens
@@ -2691,6 +2695,25 @@ código sem depender da sessão de chat que o gerou.
     `HandleInboundMessageTest` (aviso de privacidade, primeira vs.
     segunda mensagem) no core; contratos equivalentes em
     `FakeConversationStoreTest`/`PostgresConversationStoreTest`.
+
+### `feature/adapter-alert-telegram` (M5, seção 23 — `AlertPort` real)
+
+- **Motivo:** fecha a seção 23 do M5 — `AlertPort` existia só como
+  interface desde o item anterior, sem implementação real.
+- **Resolve:** `TelegramAlertPort` (`bailey-adapters/alert/telegram`):
+  `POST https://api.telegram.org/bot<token>/sendMessage`, sem SDK -
+  API simples o bastante pra não justificar uma dependência nova
+  (AGENTS.md regra 15). Escolhido sobre e-mail (Spring Mail) por não
+  exigir infraestrutura de SMTP pra configurar - só um bot token e um
+  chat id. `baseUrl` é parâmetro do construtor (não fixo no código),
+  mesmo padrão de `ChatwootHandoffPort`/`WebhookHandoffPort`, pra
+  `WireMock` testar sem apontar pra API real. Sem retentativa: se o
+  próprio envio do alerta falhar, só loga - é o canal de notificação de
+  última instância, não há outro lugar pra escalar essa falha (mesmo
+  raciocínio de `CallbackNotifier`).
+- Testes: `TelegramAlertPortTest` (sucesso, 5xx da API e host
+  inalcançável sem lançar) via WireMock, mesmo padrão dos outros
+  adapters.
 
 ---
 
