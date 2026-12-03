@@ -21,12 +21,12 @@ spring:
     locations: classpath:db/migration
   autoconfigure:
     exclude:
-      # OpenAI: embeddings (pgvector) e transcricao de audio (STT,
-      # feature/adapter-stt-openai - usa a mesma OPENAI_API_KEY) sao
-      # usados de verdade. Chat/imagem/moderacao dele continuam fora -
-      # visao usa o ChatModel do Anthropic (feature/adapter-vision), nao
-      # precisa de um segundo provedor so para isso.
-      - org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration
+      # OpenAI: embeddings (pgvector), transcricao de audio (STT,
+      # feature/adapter-stt-openai) e chat (fallback do LlmPort,
+      # feature/adapter-llm-fallback - usam a mesma OPENAI_API_KEY, ja
+      # obrigatoria) sao usados de verdade. Imagem/moderacao continuam
+      # fora - visao usa o ChatModel do Anthropic (feature/adapter-vision),
+      # nao precisa de um segundo provedor so para isso.
       - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration
       - org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration
       - org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration

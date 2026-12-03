@@ -1,0 +1,46 @@
+package io.sector7.bailey.adapters.llm;
+
+import io.sector7.bailey.core.port.LlmPort;
+import io.sector7.bailey.core.port.LlmRequest;
+import io.sector7.bailey.core.port.LlmResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.Objects;
+
+/**
+ * Compõe dois {@link LlmPort} com fallback configurável
+ * (ARCHITECTURE.md seção 8, M4): se o provedor principal falhar (erro
+ * transiente, HTTP 5xx, timeout, resposta fora do schema esperado),
+ * tenta o fallback antes de propagar - só o AiConfiguration decide, por
+ * composição, se este decorator entra ou não (sem fallback configurado,
+ * o {@code LlmPort} do bot é o provedor principal direto, sem passar por
+ * aqui).
+ *
+ * <p>Agnóstico de provedor de propósito: não sabe se "principal"/"fallback"
+ * são Anthropic/OpenAI ou qualquer outra combinação - só orquestra a
+ * tentativa, mesmo papel que outros decorators deste projeto desempenham
+ * (nenhum tipo específico de provedor entra aqui).
+ */
+public final class FallbackLlmPort implements LlmPort {
+
+    private static final Logger log = LoggerFactory.getLogger(FallbackLlmPort.class);
+
+    private final LlmPort primary;
+    private final LlmPort fallback;
+
+    public FallbackLlmPort(LlmPort primary, LlmPort fallback) {
+        this.primary = Objects.requireNonNull(primary, "primary");
+        this.fallback = Objects.requireNonNull(fallback, "fallback");
+    }
+
+    @Override
+    public LlmResponse generate(LlmRequest request) {
+        try {
+            return primary.generate(request);
+        } catch (RuntimeException e) {
+            log.warn("Provedor principal de LLM falhou, tentando o fallback: {}", e.getMessage());
+            return fallback.generate(request);
+        }
+    }
+}
