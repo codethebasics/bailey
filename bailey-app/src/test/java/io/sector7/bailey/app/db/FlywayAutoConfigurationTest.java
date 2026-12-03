@@ -57,7 +57,10 @@ class FlywayAutoConfigurationTest {
                 .single();
         assertThat(appliedMigrations).isGreaterThanOrEqualTo(4L);
 
-        assertThat(jdbcClient.sql("SELECT count(*) FROM bots").query(Long.class).single()).isEqualTo(0L);
+        // bots: 1, nao 0 - BotBootstrap (feature/app-bot-bootstrap) semeia a linha
+        // do bot configurado automaticamente no boot, condicional ao mesmo
+        // spring.flyway.enabled=true que este teste liga.
+        assertThat(jdbcClient.sql("SELECT count(*) FROM bots").query(Long.class).single()).isEqualTo(1L);
         assertThat(jdbcClient.sql("SELECT count(*) FROM api_keys").query(Long.class).single()).isEqualTo(0L);
     }
 }

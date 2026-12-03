@@ -46,9 +46,12 @@
    docker compose --env-file docker/.env -f docker/docker-compose.yml up -d
    ```
    O Postgres sobe, o app espera ele ficar saudável
-   (`depends_on: condition: service_healthy`), e o Flyway migra o
-   schema automaticamente no boot — nenhum passo manual de banco é
-   necessário.
+   (`depends_on: condition: service_healthy`), o Flyway migra o
+   schema automaticamente no boot, e `BotBootstrap` cria a linha do
+   bot configurado na tabela `bots` (só uma âncora de integridade
+   referencial, nunca lida pela aplicação, mas exigida pelas FKs de
+   `conversations`/`outbox_events`/etc.) — nenhum passo manual de
+   banco é necessário.
 
 4. **Confirme que a API key de bootstrap foi criada** (só acontece se
    o passo 2 preencheu `BAILEY_SECURITY_BOOTSTRAP_API_KEY` **e** a
