@@ -529,12 +529,12 @@ lê os eventos pendentes e entrega por HTTP a quem assinou.
 
 ## 27. Entrega do marco M5 (Operação)
 
-- [ ] Teste de ponta a ponta: KB administrada via API, retenção
+- [x] Teste de ponta a ponta: KB administrada via API, retenção
       expurgando mensagem vencida, alerta disparado numa falha
       simulada — `feature/e2e-m5-operacao`
-- [ ] Revisar `AGENTS.md`/`ARCHITECTURE.md`: marcar M5 como entregue,
+- [x] Revisar `AGENTS.md`/`ARCHITECTURE.md`: marcar M5 como entregue,
       abrir decisões em aberto relevantes como ADR
-- [ ] Criar a tag `m5-operacao` (ver "Tags de entrega" abaixo)
+- [x] Criar a tag `m5-operacao` (ver "Tags de entrega" abaixo)
 
 ---
 
@@ -2835,6 +2835,44 @@ código sem depender da sessão de chat que o gerou.
   - `application.yml`/`ProductionApplicationYmlTest`: nova seção
     `bailey.alert.telegram.*`, mesmo padrão de placeholder-só-por-env-var
     (AGENTS.md regra 11) já coberto pelo teste existente.
+
+### `feature/e2e-m5-operacao` (M5, seção 27 — entrega do marco)
+
+- **Motivo:** fecha o M5 — cada capacidade do marco (KB admin, retenção,
+  alertas) já tinha sua prova isolada; faltava um teste provando que
+  convivem no mesmo app/Postgres de verdade, e os docs/tag de marco.
+- **Resolve:**
+  - `EndToEndM5OperacaoTest` (novo, `bailey-app.e2e`): sobe o contexto
+    completo (Postgres real via Testcontainers, Flyway, WireMock) e
+    exercita, em sequência, os três pedaços: `POST`/`DELETE
+    /v1/kb/documents` via API (escopo `kb:write`); `MessageRetentionHandler`
+    real purgando uma mensagem inserida com `created_at` no passado (SQL
+    direto, mesma técnica de `PostgresConversationStoreTest`);
+    `WebhookDeliveryJob` real esgotando `MAX_ATTEMPTS` contra um webhook
+    que sempre devolve 500, disparando um `AlertPort` real
+    (`TelegramAlertPort`) contra o mesmo WireMock. Retenção e alerta
+    chamam os beans reais direto (não esperam o `Scheduler`/`RecurringTask`
+    de verdade) - um `FixedDelay` de 24h (retenção) ou mesmo 10s (webhook)
+    tornaria o teste lento ou impraticável; a execução agendada em si já
+    está provada em `WebhookDeliveryEndToEndTest`.
+  - `AlertConfiguration`/`TelegramAlertPort`: `base-url` passa a ser
+    configurável (`bailey.alert.telegram.base-url`, default
+    `https://api.telegram.org`) - exatamente o que o javadoc de
+    `TelegramAlertPort` já previa ("parametrizado... pra WireMock
+    conseguir testar"), usado aqui para redirecionar o alerta de verdade
+    pro WireMock do teste.
+  - `AGENTS.md`: roadmap atualizado de "M1 em construção" (desatualizado
+    desde M2) para "M1–M5 entregues", cada marco marcado ✅.
+    `ARCHITECTURE.md` seção 21 (tabela de roadmap): mesma marcação, com
+    nota apontando pro Histórico deste arquivo e pros ADRs.
+  - `docs/adr/0010-metricas-e-alertas-limitados-a-pontos-com-ponto-de-substituicao.md`
+    (novo): registra por que métricas/alertas (seções 25/26) cobrem só
+    `EventPublisher`/`WebhookDeliveryJob`/`FallbackLlmPort` - os únicos
+    pontos com um ponto de substituição de verdade hoje - e não latência
+    por passo do pipeline, "falhas por adaptador" genéricas, ou detecção
+    de token de canal expirado.
+  - Tag `m5-operacao` criada sobre o `develop` pós-merge (ver "Tags de
+    entrega" abaixo).
 
 ---
 
