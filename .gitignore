@@ -31,3 +31,10 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### Segredos locais (AGENTS.md regra 11) ###
+# .env de verdade com chaves reais (docker/.env) - nunca versionado.
+# docker/.env.example fica versionado, sem valores, só pra documentar
+# quais variáveis existem.
+.env
+docker/.env
