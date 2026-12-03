@@ -13,6 +13,7 @@ import io.sector7.bailey.core.domain.SourceRef;
 import io.sector7.bailey.core.port.ConversationStore;
 import io.sector7.bailey.core.port.HandoffTicket;
 import io.sector7.bailey.core.port.OptimisticLockException;
+import io.sector7.bailey.core.port.ToolCallRequest;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -33,6 +34,7 @@ public class FakeConversationStore implements ConversationStore {
     private final Map<ConversationId, Integer> consumedCountByConversation = new ConcurrentHashMap<>();
     private final Map<ConversationId, HandoffTicket> handoffTicketByConversation = new ConcurrentHashMap<>();
     private final Map<ConversationId, String> pendingCallbackUrlByConversation = new ConcurrentHashMap<>();
+    private final Map<ConversationId, ToolCallRequest> pendingToolCallByConversation = new ConcurrentHashMap<>();
 
     @Override
     public Optional<OutboundReply> findIdempotentReply(BotId botId, SourceRef source, String messageId) {
@@ -138,6 +140,16 @@ public class FakeConversationStore implements ConversationStore {
     @Override
     public Optional<String> takePendingCallbackUrl(ConversationId conversationId) {
         return Optional.ofNullable(pendingCallbackUrlByConversation.remove(conversationId));
+    }
+
+    @Override
+    public void savePendingToolCall(ConversationId conversationId, ToolCallRequest call) {
+        pendingToolCallByConversation.put(conversationId, call);
+    }
+
+    @Override
+    public Optional<ToolCallRequest> takePendingToolCall(ConversationId conversationId) {
+        return Optional.ofNullable(pendingToolCallByConversation.remove(conversationId));
     }
 
     /** Ajuda os testes a inspecionar o que foi persistido; nao faz parte do contrato de ConversationStore. */

@@ -14,6 +14,7 @@ import io.sector7.bailey.core.domain.MessageType;
 import io.sector7.bailey.core.domain.OffHoursBehavior;
 import io.sector7.bailey.core.domain.SourceRef;
 import io.sector7.bailey.core.domain.TimeRange;
+import io.sector7.bailey.core.port.ToolCallRequest;
 import org.junit.jupiter.api.Test;
 
 import java.time.DayOfWeek;
@@ -136,6 +137,31 @@ class PoliciesTest {
                 alwaysOpen, handoffKeywords);
 
         assertThat(decision).isInstanceOf(PolicyDecision.Continue.class);
+    }
+
+    @Test
+    void confirmingAPendingSensitiveToolCallReturnsConfirmToolCallAndConsumesIt() {
+        ToolCallRequest pending = new ToolCallRequest("cancelar_consulta", "{}");
+        store.savePendingToolCall(conversationId, pending);
+
+        PolicyDecision decision = policies.evaluate(
+                newConversation(ConversationState.BOT_ACTIVE), message("sim"), newContact(false),
+                alwaysOpen, handoffKeywords);
+
+        assertThat(decision).isEqualTo(new PolicyDecision.ConfirmToolCall(pending));
+        assertThat(store.takePendingToolCall(conversationId)).isEmpty();
+    }
+
+    @Test
+    void anyNonAffirmativeReplyToAPendingSensitiveToolCallDeclinesIt() {
+        store.savePendingToolCall(conversationId, new ToolCallRequest("cancelar_consulta", "{}"));
+
+        PolicyDecision decision = policies.evaluate(
+                newConversation(ConversationState.BOT_ACTIVE), message("não, deixa"), newContact(false),
+                alwaysOpen, handoffKeywords);
+
+        assertThat(decision).isInstanceOf(PolicyDecision.DeclineToolCall.class);
+        assertThat(store.takePendingToolCall(conversationId)).isEmpty();
     }
 
     @Test

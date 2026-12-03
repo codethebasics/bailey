@@ -88,6 +88,7 @@ class AgentTest {
         assertThat(tool.executionCount()).isEqualTo(1);
         assertThat(llm.callCount()).isEqualTo(2);
         assertThat(((AgentResult.Responded) result).messages()).containsExactly(new ReplyPart.Text("Tem horario as 10h."));
+        assertThat(((AgentResult.Responded) result).pendingConfirmations()).isEmpty();
     }
 
     @Test
@@ -104,6 +105,8 @@ class AgentTest {
         assertThat(sensitiveTool.executionCount()).isZero();
         assertThat(result).isInstanceOf(AgentResult.Responded.class);
         assertThat(llm.callCount()).isEqualTo(1);
+        assertThat(((AgentResult.Responded) result).pendingConfirmations())
+                .containsExactly(new ToolCallRequest("cancelar_consulta", "{}"));
     }
 
     @Test

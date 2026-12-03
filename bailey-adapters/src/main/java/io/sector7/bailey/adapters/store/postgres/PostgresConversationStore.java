@@ -16,6 +16,7 @@ import io.sector7.bailey.core.domain.SourceRef;
 import io.sector7.bailey.core.port.ConversationStore;
 import io.sector7.bailey.core.port.HandoffTicket;
 import io.sector7.bailey.core.port.OptimisticLockException;
+import io.sector7.bailey.core.port.ToolCallRequest;
 import org.slf4j.MDC;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
@@ -293,6 +294,30 @@ public final class PostgresConversationStore implements ConversationStore {
                     .update();
         }
         return callbackUrl;
+    }
+
+    @Override
+    public void savePendingToolCall(ConversationId conversationId, ToolCallRequest call) {
+        jdbcClient.sql("UPDATE conversations SET pending_tool_name = :name, pending_tool_input = :input WHERE id = :id")
+                .param("name", call.toolName())
+                .param("input", call.inputJson())
+                .param("id", conversationId.value())
+                .update();
+    }
+
+    @Override
+    public Optional<ToolCallRequest> takePendingToolCall(ConversationId conversationId) {
+        Optional<ToolCallRequest> pending = jdbcClient
+                .sql("SELECT pending_tool_name, pending_tool_input FROM conversations WHERE id = :id AND pending_tool_name IS NOT NULL")
+                .param("id", conversationId.value())
+                .query((rs, rowNum) -> new ToolCallRequest(rs.getString("pending_tool_name"), rs.getString("pending_tool_input")))
+                .optional();
+        if (pending.isPresent()) {
+            jdbcClient.sql("UPDATE conversations SET pending_tool_name = NULL, pending_tool_input = NULL WHERE id = :id")
+                    .param("id", conversationId.value())
+                    .update();
+        }
+        return pending;
     }
 
     /**

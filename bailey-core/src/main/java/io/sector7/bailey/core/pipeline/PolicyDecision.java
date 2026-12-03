@@ -1,6 +1,7 @@
 package io.sector7.bailey.core.pipeline;
 
 import io.sector7.bailey.core.domain.HandoffReason;
+import io.sector7.bailey.core.port.ToolCallRequest;
 
 public sealed interface PolicyDecision {
 
@@ -21,4 +22,19 @@ public sealed interface PolicyDecision {
 
     /** Fora do horario com answer_and_notify: responde com o aviso configurado, sem chamar o Agent. */
     record RespondWithNotice(String notice) implements PolicyDecision {}
+
+    /**
+     * Havia uma ferramenta sensivel pendente de confirmacao
+     * (ConversationStore#takePendingToolCall) e esta mensagem confirmou
+     * explicitamente (feature/pipeline-tool-confirmation, M4). Decisao
+     * deterministica, nao o LLM se autoconfirmando (AGENTS.md regra 10).
+     */
+    record ConfirmToolCall(ToolCallRequest call) implements PolicyDecision {}
+
+    /**
+     * Havia uma ferramenta sensivel pendente de confirmacao e esta
+     * mensagem nao confirmou de forma inequivoca - tratada como recusa
+     * (uma acao sensivel nunca executa por omissao/ambiguidade).
+     */
+    record DeclineToolCall() implements PolicyDecision {}
 }

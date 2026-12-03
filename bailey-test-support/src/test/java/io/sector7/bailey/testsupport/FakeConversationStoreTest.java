@@ -191,6 +191,24 @@ class FakeConversationStoreTest {
     }
 
     @Test
+    void takePendingToolCallIsEmptyWhenNoneWasSaved() {
+        assertThat(store.takePendingToolCall(io.sector7.bailey.core.domain.ConversationId.newId())).isEmpty();
+    }
+
+    @Test
+    void savedPendingToolCallCanBeTakenOnceByTheSameConversation() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+        io.sector7.bailey.core.port.ToolCallRequest call =
+                new io.sector7.bailey.core.port.ToolCallRequest("cancelar_consulta", "{}");
+
+        store.savePendingToolCall(conversation.id(), call);
+
+        assertThat(store.takePendingToolCall(conversation.id())).contains(call);
+        assertThat(store.takePendingToolCall(conversation.id())).isEmpty();
+    }
+
+    @Test
     void findHandoffTicketIsEmptyWhenNoneWasSaved() {
         assertThat(store.findHandoffTicket(io.sector7.bailey.core.domain.ConversationId.newId())).isEmpty();
     }
