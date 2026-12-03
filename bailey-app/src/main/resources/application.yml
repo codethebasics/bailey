@@ -125,6 +125,15 @@ bailey:
       app-secret: ${WHATSAPP_APP_SECRET:}
       verify-token: ${WHATSAPP_VERIFY_TOKEN:}
       api-version: ${WHATSAPP_API_VERSION:v21.0}
+    # Canal Evolution API (WhatsApp self-hosted via Baileys) - composicao real
+    # pos-tag m2-whatsapp. Self-hosted, sem endpoint oficial unico - sem
+    # default de proposito pra base-url (AGENTS.md regra 11), diferente do
+    # WHATSAPP_API_VERSION acima.
+    evolution:
+      enabled: ${EVOLUTION_ENABLED:false}
+      instance-name: ${EVOLUTION_INSTANCE_NAME:}
+      api-key: ${EVOLUTION_API_KEY:}
+      base-url: ${EVOLUTION_BASE_URL:}
   # AlertPort real (ARCHITECTURE.md secao 17, M5, feature/app-alert-triggers) -
   # sem bot-token/chat-id configurados, AlertConfiguration#alertPort fica
   # null e os dois gatilhos concretos (DLQ do WebhookDeliveryJob, fallback

@@ -51,6 +51,8 @@ class ProductionApplicationYmlTest {
         assertThat(valueOf(props, "bailey.alert.telegram.bot-token")).isEqualTo("${BAILEY_ALERT_TELEGRAM_BOT_TOKEN:}");
         assertThat(valueOf(props, "bailey.alert.telegram.chat-id")).isEqualTo("${BAILEY_ALERT_TELEGRAM_CHAT_ID:}");
         assertThat(valueOf(props, "bailey.security.bootstrap-api-key")).isEqualTo("${BAILEY_SECURITY_BOOTSTRAP_API_KEY:}");
+        assertThat(valueOf(props, "bailey.channels.evolution.api-key")).isEqualTo("${EVOLUTION_API_KEY:}");
+        assertThat(valueOf(props, "bailey.channels.evolution.base-url")).isEqualTo("${EVOLUTION_BASE_URL:}");
     }
 
     @Test
@@ -58,6 +60,13 @@ class ProductionApplicationYmlTest {
         Map<String, Object> props = loadProperties();
 
         assertThat(valueOf(props, "bailey.channels.whatsapp-cloud.enabled")).isEqualTo("${WHATSAPP_ENABLED:false}");
+    }
+
+    @Test
+    void evolutionChannelIsDisabledByDefault() throws IOException {
+        Map<String, Object> props = loadProperties();
+
+        assertThat(valueOf(props, "bailey.channels.evolution.enabled")).isEqualTo("${EVOLUTION_ENABLED:false}");
     }
 
     @Test

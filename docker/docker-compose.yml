@@ -60,6 +60,14 @@ services:
       WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
       WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET:-}
       WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-}
+      # Canal Evolution API (WhatsApp self-hosted via Baileys, composicao real
+      # pos-tag m2-whatsapp) - desabilitado por padrao, mesmo motivo do canal
+      # oficial acima. Sem endpoint unico (self-hosted) - sem default pra
+      # EVOLUTION_BASE_URL.
+      EVOLUTION_ENABLED: ${EVOLUTION_ENABLED:-false}
+      EVOLUTION_INSTANCE_NAME: ${EVOLUTION_INSTANCE_NAME:-}
+      EVOLUTION_API_KEY: ${EVOLUTION_API_KEY:-}
+      EVOLUTION_BASE_URL: ${EVOLUTION_BASE_URL:-}
       # reply_mode=callback do canal cerebro (feature/channel-brain-callback-mode,
       # M3) - sem segredo configurado, CallbackNotifier nao e composto e
       # reply_mode=callback responde 501.

@@ -195,6 +195,11 @@ pipeline primeiro (testável com fakes), adapter real depois.
 - [x] `EvolutionChannelAdapter`, mesmo contrato `ChannelPort` do
       WhatsApp Cloud API (prova que a abstração de canal aguenta um
       segundo provedor sem mudar o core) — `feature/adapter-channel-evolution`
+- [x] **(item novo, pós-tag `m2-whatsapp`)** Composição real em
+      `bailey-app`: o adaptador existia e tinha teste de contrato desde
+      o item acima, mas nenhum `@Bean`/propriedade o ligava numa
+      instância (achado ao escrever `docs/INTEGRATION_GUIDE.md`) —
+      `feature/app-evolution-channel-config`
 
 ## 10. Entrega do marco M2 (WhatsApp)
 
@@ -2974,6 +2979,43 @@ código sem depender da sessão de chat que o gerou.
   - Tag `m6-provisionamento` criada sobre o `develop` pós-merge (ver
     "Tags de entrega" abaixo) - fora do roadmap original do `AGENTS.md`,
     mas segue o mesmo critério objetivo de entrega dos marcos anteriores.
+
+### `feature/app-evolution-channel-config` (M2, pós-tag `m2-whatsapp`)
+
+- **Motivo:** ao escrever `docs/INTEGRATION_GUIDE.md`, uma revisão do
+  código real (não da memória de implementação) encontrou que
+  `EvolutionChannelAdapter` (item 9, M2) nunca foi composto em
+  `bailey-app` - existia e tinha teste de contrato próprio, mas sem
+  nenhum `@Bean`/propriedade, não era possível habilitá-lo numa
+  instância real. Documentado como gap conhecido no guia antes de ser
+  corrigido aqui.
+- **Resolve:**
+  - `EvolutionProperties` (novo, `@ConfigurationProperties`) e
+    `EvolutionChannelConfiguration` (novo), mesmo padrão exato de
+    `WhatsAppCloudProperties`/`WhatsAppCloudChannelConfiguration`:
+    `ChannelPort` só é composto com
+    `bailey.channels.evolution.enabled=true`; sem isso, a aplicação
+    sobe normalmente e o canal simplesmente não existe. Sem default
+    para `base-url` (self-hosted, sem endpoint único como o WhatsApp
+    Cloud API tem) - diferente do `api-version` do WhatsApp, que tem.
+  - `ChannelWebhookController`/`ChannelPortRegistry`/
+    `ProcessBufferedTurnHandler` não precisaram de nenhuma mudança -
+    já roteiam por `ChannelPort#kind()` de forma genérica; bastou o
+    novo bean aparecer na lista para `POST /channels/evolution/{accountId}/webhook`
+    funcionar.
+  - `application.yml`/`docker-compose.yml`/`.env.example`: novas
+    variáveis `EVOLUTION_ENABLED`/`EVOLUTION_INSTANCE_NAME`/
+    `EVOLUTION_API_KEY`/`EVOLUTION_BASE_URL`, mesmo padrão `:-false`/
+    `:-` do canal WhatsApp Cloud API.
+  - `docs/INTEGRATION_GUIDE.md`: linha do Evolution na tabela de
+    canais atualizada de "adaptador pronto, não composto" para
+    "produção, opcional".
+  - Testes: `EvolutionChannelConfigurationTest` (`ApplicationContextRunner`,
+    mesmo padrão de `WhatsAppCloudChannelConfigurationTest`) - bean
+    ausente por padrão/quando desabilitado, presente e com os
+    campos certos quando habilitado; `ProductionApplicationYmlTest`
+    ganha as mesmas asserções de regra 11 (segredo só por env var) e
+    de desabilitado-por-padrão já aplicadas ao WhatsApp Cloud API.
 
 ---
 
