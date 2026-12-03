@@ -1,23 +1,36 @@
 package io.sector7.bailey.app.config;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.sector7.bailey.core.domain.OffHoursBehavior;
 import io.sector7.bailey.core.pipeline.BotConfig;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.web.client.RestClient;
+
+import java.time.Clock;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 /**
  * Prova que BotProperties/BotConfiguration (M1: um unico bot por instancia,
  * via application.yml) montam um BotConfig valido. Carregar bots da tabela
  * `bots` (varios bots, versionado) e M5 - ver IMPLEMENTATION_CHECKLIST.md.
+ * ToolsConfiguration/#botTools entra junto - BotConfig#tools() depende dele
+ * desde feature/app-bot-tools-config; JdbcClient/RestClient aqui so
+ * precisam existir (sem tools configuradas, nunca sao chamados de verdade).
  */
 class BotConfigurationTest {
 
     @Test
     void bindsPropertiesIntoAWorkingBotConfigBean() {
         new ApplicationContextRunner()
-                .withUserConfiguration(BotConfiguration.class)
+                .withUserConfiguration(BotConfiguration.class, ToolsConfiguration.class)
+                .withBean(JdbcClient.class, () -> mock(JdbcClient.class))
+                .withBean(RestClient.class, () -> mock(RestClient.class))
+                .withBean(ObjectMapper.class, ObjectMapper::new)
+                .withBean(Clock.class, Clock::systemUTC)
                 .withPropertyValues(
                         "bailey.bot.id=clinica-sorriso",
                         "bailey.bot.system-prompt=Voce atende a Clinica Sorriso.",
@@ -59,7 +72,11 @@ class BotConfigurationTest {
     @Test
     void businessHoursIsNullWhenNotConfigured() {
         new ApplicationContextRunner()
-                .withUserConfiguration(BotConfiguration.class)
+                .withUserConfiguration(BotConfiguration.class, ToolsConfiguration.class)
+                .withBean(JdbcClient.class, () -> mock(JdbcClient.class))
+                .withBean(RestClient.class, () -> mock(RestClient.class))
+                .withBean(ObjectMapper.class, ObjectMapper::new)
+                .withBean(Clock.class, Clock::systemUTC)
                 .withPropertyValues(
                         "bailey.bot.id=clinica-sorriso",
                         "bailey.bot.system-prompt=oi",
@@ -75,5 +92,61 @@ class BotConfigurationTest {
                     assertThat(config.businessHours()).isNull();
                     assertThat(config.handoffKeywords()).isEmpty();
                 });
+    }
+
+    @Test
+    void loadsNativeAndHttpToolsFromProperties() {
+        new ApplicationContextRunner()
+                .withUserConfiguration(BotConfiguration.class, ToolsConfiguration.class)
+                .withBean(JdbcClient.class, () -> mock(JdbcClient.class))
+                .withBean(RestClient.class, RestClient::create)
+                .withBean(ObjectMapper.class, ObjectMapper::new)
+                .withBean(Clock.class, Clock::systemUTC)
+                .withPropertyValues(
+                        "bailey.bot.id=clinica-sorriso",
+                        "bailey.bot.system-prompt=oi",
+                        "bailey.bot.knowledge.strict=false",
+                        "bailey.bot.knowledge.top-k=5",
+                        "bailey.bot.knowledge.min-score=0.75",
+                        "bailey.bot.guardrails.max-messages=3",
+                        "bailey.bot.guardrails.max-message-length=600",
+                        "bailey.bot.guardrails.min-confidence-when-strict=0.6",
+                        "bailey.bot.max-tool-iterations=2",
+                        "bailey.bot.tools.native-tools[0]=collect_lead",
+                        "bailey.bot.tools.http[0].name=consultar_horarios",
+                        "bailey.bot.tools.http[0].description=Consulta horarios disponiveis.",
+                        "bailey.bot.tools.http[0].input-schema={\"type\":\"object\"}",
+                        "bailey.bot.tools.http[0].url=https://n8n.cliente.com/webhook/horarios",
+                        "bailey.bot.tools.http[0].method=POST",
+                        "bailey.bot.tools.http[0].requires-confirmation=false")
+                .run(context -> {
+                    BotConfig config = context.getBean(BotConfig.class);
+
+                    assertThat(config.tools()).hasSize(2);
+                    assertThat(config.tools().stream().map(io.sector7.bailey.core.port.ToolPort::name))
+                            .containsExactlyInAnyOrder("collect_lead", "consultar_horarios");
+                });
+    }
+
+    @Test
+    void unknownNativeToolNameFailsFast() {
+        new ApplicationContextRunner()
+                .withUserConfiguration(BotConfiguration.class, ToolsConfiguration.class)
+                .withBean(JdbcClient.class, () -> mock(JdbcClient.class))
+                .withBean(RestClient.class, RestClient::create)
+                .withBean(ObjectMapper.class, ObjectMapper::new)
+                .withBean(Clock.class, Clock::systemUTC)
+                .withPropertyValues(
+                        "bailey.bot.id=clinica-sorriso",
+                        "bailey.bot.system-prompt=oi",
+                        "bailey.bot.knowledge.strict=false",
+                        "bailey.bot.knowledge.top-k=5",
+                        "bailey.bot.knowledge.min-score=0.75",
+                        "bailey.bot.guardrails.max-messages=3",
+                        "bailey.bot.guardrails.max-message-length=600",
+                        "bailey.bot.guardrails.min-confidence-when-strict=0.6",
+                        "bailey.bot.max-tool-iterations=2",
+                        "bailey.bot.tools.native-tools[0]=ferramenta_que_nao_existe")
+                .run(context -> assertThat(context).hasFailed());
     }
 }

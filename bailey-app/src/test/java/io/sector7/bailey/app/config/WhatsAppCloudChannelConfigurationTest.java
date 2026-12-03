@@ -105,7 +105,7 @@ class WhatsAppCloudChannelConfigurationTest {
         @Bean
         BotProperties botProperties() {
             return new BotProperties("exemplo", "prompt", new BotProperties.Knowledge(true, 5, 0.75),
-                    new BotProperties.Guardrails(3, 600, 0.6), 2, null, null);
+                    new BotProperties.Guardrails(3, 600, 0.6), 2, null, null, null);
         }
     }
 }
