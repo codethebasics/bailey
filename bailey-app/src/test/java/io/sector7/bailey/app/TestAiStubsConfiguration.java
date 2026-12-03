@@ -25,13 +25,16 @@ import java.util.List;
  * PgVectorStoreAutoConfiguration/OpenAiAudioTranscriptionAutoConfiguration
  * excluidas (application.yml de teste) - esses beans substituem o que elas
  * dariam. VisionPort usa o mesmo ChatModel fake (reaproveitado, nao precisa
- * de outro stub).
+ * de outro stub). Nome do bean "anthropicChatModel" (nao soh "chatModel")
+ * por convencao: AiConfiguration#llmPort/visionPort qualificam a injecao
+ * por esse nome em produçao, onde o Anthropic e o OpenAI (fallback,
+ * feature/adapter-llm-fallback) coexistem como dois beans ChatModel.
  */
 @TestConfiguration
 public class TestAiStubsConfiguration {
 
     @Bean
-    public ChatModel chatModel() {
+    public ChatModel anthropicChatModel() {
         return prompt -> new ChatResponse(List.of(new Generation(new AssistantMessage(
                 "{\"messages\":[{\"text\":\"ok\"}],\"confidence\":0.9,\"handoff\":null}"))));
     }

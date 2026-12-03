@@ -391,10 +391,16 @@ lê os eventos pendentes e entrega por HTTP a quem assinou.
 
 ## 19. M4 — Adapters: segundo provedor de LLM com fallback
 
-- [ ] `OpenAiLlmPort` (segundo provedor, mesmo contrato `LlmPort`) +
-      composição com fallback configurável (`bailey.bot.llm.fallback.*`):
-      se o provedor primário falhar (erro transiente, HTTP 5xx, timeout),
-      tenta o fallback antes de propagar — `feature/adapter-llm-fallback`
+- [x] `OpenAiLlmPort` (segundo provedor, mesmo contrato `LlmPort`,
+      `bailey-adapters/llm/openai`) + `FallbackLlmPort` (`bailey-adapters/llm`,
+      agnóstico de provedor): se o principal falhar (qualquer
+      `RuntimeException` — erro transiente, HTTP 5xx, timeout, resposta
+      fora do schema), tenta o fallback antes de propagar. Sem uma nova
+      flag de configuração: o fallback é composto sempre que o bean
+      `openAiChatModel` existir (`@Nullable`, mesmo padrão de outros
+      beans opcionais) — `OpenAiChatAutoConfiguration` deixou de ser
+      excluída (`OPENAI_API_KEY` já é obrigatória pelo STT) —
+      `feature/adapter-llm-fallback`
 
 ## 20. M4 — App: auditoria, configuração de ferramentas por bot e limites
 
@@ -2385,6 +2391,62 @@ código sem depender da sessão de chat que o gerou.
     WireMock, mesmo padrão dos outros adapters; `AgentTest`/`HandleInboundMessageTest`
     (core) cobrindo o novo campo `events()` nos dois caminhos
     (auto-execução e confirmação).
+
+### `feature/adapter-llm-fallback` (M4, seção 19 — segundo provedor de LLM)
+
+- **Motivo:** fecha a seção 19 do M4 — `ARCHITECTURE.md`/`AGENTS.md` já
+  citam "segundo provedor de LLM com fallback configurável" no roadmap;
+  a dependência `spring-ai-starter-model-openai` e o diretório
+  `llm/openai/.gitkeep` já existiam desde a fundação do projeto,
+  antecipando este item (sem código ainda).
+- **Descoberta ao implementar**: `OpenAiChatAutoConfiguration` estava
+  excluída em `application.yml` desde M1 — ativá-la cria um segundo bean
+  `ChatModel` (`openAiChatModel`, ao lado de `anthropicChatModel`),
+  tornando ambíguo qualquer ponto de injeção não qualificado
+  (`AiConfiguration#llmPort`/`#visionPort`, que até então recebiam um
+  `ChatModel chatModel` genérico porque só havia um candidato).
+- **Resolve:**
+  - `OpenAiLlmPort` (`bailey-adapters/llm/openai`): mesmo contrato e
+    mesmas decisões do `AnthropicLlmPort` (saída estruturada em vez de
+    tool-calling nativo) — schema JSON **duplicado**, não compartilhado
+    entre os dois adapters (mesmo motivo que já mantém `StubChatModel`
+    duplicado por pacote nos testes deste projeto: cada adapter é
+    responsável pelas próprias particularidades de protocolo).
+    `ResponseFormat.strict(false)`: o modo estrito da OpenAI exigiria
+    todo campo em `required` (sem opcionais), incompatível com
+    `handoff`/`tool_calls` opcionais deste schema.
+  - `FallbackLlmPort` (`bailey-adapters/llm`, agnóstico de provedor):
+    tenta o principal, e só em caso de `RuntimeException` tenta o
+    fallback — propaga a falha do fallback se ele também falhar (não
+    silencia).
+  - `AiConfiguration#llmPort`/`#visionPort` passam a qualificar a
+    injeção por nome (`@Qualifier("anthropicChatModel")`) — nome dado
+    pela própria autoconfiguração do Spring AI, não escolhido por este
+    projeto. O fallback é opcional (`@Nullable @Qualifier("openAiChatModel")`,
+    mesmo padrão de outros beans opcionais, ex. `CallbackNotifier`): sem
+    uma nova flag de configuração — o fallback é composto sempre que o
+    bean `openAiChatModel` existir (sempre em produção agora;
+    `OPENAI_API_KEY` já era obrigatória pelo STT desde M2/M3). Decidido
+    não adicionar uma flag separada (`bailey.bot.llm.fallback-enabled`
+    ou similar) porque habilitar/desabilitar por bot é configuração de
+    bot (seção 14 do `ARCHITECTURE.md`, exemplo `llm.fallback`), e
+    carregar bot a partir de dados é M5 — antecipar essa granularidade
+    aqui seria desenhar para um marco futuro.
+  - `TestAiStubsConfiguration` renomeia o bean `chatModel()` para
+    `anthropicChatModel()` (usado por 15 arquivos de teste) - único
+    ajuste necessário para o perfil de teste continuar resolvendo a
+    injeção qualificada sem precisar de um segundo stub (o fallback
+    simplesmente não existe nesse perfil, `OpenAiChatAutoConfiguration`
+    continua excluída lá).
+  - **Limitação conhecida**: assim como o schema de saída estruturada do
+    Anthropic só foi validado chamando o provedor de verdade (`-Plive
+    manual`, comentário existente em `AnthropicLlmPortTest`), o mesmo
+    vale aqui — nenhum teste automatizado chama a OpenAI de verdade
+    (AGENTS.md), então o wiring de `ResponseFormat`/schema não está
+    validado contra a API real.
+  - Testes: `OpenAiLlmPortTest` (mesma cobertura do `AnthropicLlmPortTest`,
+    `StubChatModel` duplicado), `FallbackLlmPortTest` (sucesso direto,
+    fallback acionado, falha de ambos propaga a do fallback).
 
 ---
 

@@ -76,7 +76,6 @@ class ProductionApplicationYmlTest {
         List<String> excluded = excludedAutoconfigurations(props);
 
         assertThat(excluded).contains(
-                "org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration",
                 "org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration",
                 "org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration",
                 "org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration",
@@ -84,15 +83,18 @@ class ProductionApplicationYmlTest {
     }
 
     @Test
-    void keepsAnthropicChatAndPgVectorAndOpenAiAudioTranscriptionAutoconfigurationsEnabled() throws IOException {
+    void keepsAnthropicChatAndPgVectorAndOpenAiAudioTranscriptionAndChatAutoconfigurationsEnabled() throws IOException {
         Map<String, Object> props = loadProperties();
         List<String> excluded = excludedAutoconfigurations(props);
 
         // AnthropicChat/PgVector: usados desde M1. OpenAiAudioTranscription:
         // usado desde feature/adapter-stt-openai (SpeechToTextPort) -
         // composto de verdade em feature/channel-webhook-endpoint.
+        // OpenAiChat: fallback do LlmPort desde feature/adapter-llm-fallback (M4) -
+        // ver AiConfiguration#llmPort.
         assertThat(excluded).doesNotContain(
                 "org.springframework.ai.model.anthropic.autoconfigure.AnthropicChatAutoConfiguration",
+                "org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration",
                 "org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration",
                 "org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration",
                 "org.springframework.ai.vectorstore.pgvector.autoconfigure.PgVectorStoreAutoConfiguration");
