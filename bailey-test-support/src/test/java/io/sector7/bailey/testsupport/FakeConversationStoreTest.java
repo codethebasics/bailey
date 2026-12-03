@@ -236,6 +236,64 @@ class FakeConversationStoreTest {
         assertThat(store.findHandoffTicket(conversation.id())).contains(second);
     }
 
+    @Test
+    void countInboundMessagesReflectsTheTotalRegardlessOfMarkOutboundSent() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+        store.appendMessage(conversation.id(), message(conversation, "msg-1", "oi"), "trace-1");
+        store.markOutboundSent(conversation.id());
+        store.appendMessage(conversation.id(), message(conversation, "msg-2", "de novo"), "trace-2");
+
+        assertThat(store.countInboundMessages(conversation.id())).isEqualTo(2);
+    }
+
+    @Test
+    void purgeMessagesOlderThanRemovesOnlyExpiredMessagesOfTheGivenBot() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+        store.appendMessage(conversation.id(), new InboundMessage("msg-old", botId, source, contactRef, null,
+                MessageType.TEXT, "oi", null, Instant.parse("2026-10-01T12:00:00Z"), Map.of()), "trace-1");
+        store.appendMessage(conversation.id(), new InboundMessage("msg-new", botId, source, contactRef, null,
+                MessageType.TEXT, "tudo bem?", null, Instant.parse("2026-12-01T12:00:00Z"), Map.of()), "trace-2");
+
+        int purged = store.purgeMessagesOlderThan(botId, Instant.parse("2026-11-01T12:00:00Z"));
+
+        assertThat(purged).isEqualTo(1);
+        assertThat(store.messagesOf(conversation.id())).extracting(InboundMessage::id).containsExactly("msg-new");
+    }
+
+    @Test
+    void exportContactDataIsEmptyWhenTheContactDoesNotExist() {
+        assertThat(store.exportContactData(new io.sector7.bailey.core.domain.ContactId("nao-existe"))).isEmpty();
+    }
+
+    @Test
+    void exportContactDataIncludesConversationsAndMessages() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+        store.appendMessage(conversation.id(), message(conversation, "msg-1", "oi"), "trace-1");
+
+        io.sector7.bailey.core.domain.ContactDataExport export = store.exportContactData(contact.id()).orElseThrow();
+
+        assertThat(export.contact()).isEqualTo(contact);
+        assertThat(export.conversations()).hasSize(1);
+        assertThat(export.conversations().get(0).messages()).hasSize(1);
+        assertThat(export.conversations().get(0).messages().get(0).content()).isEqualTo("oi");
+    }
+
+    @Test
+    void deleteContactDataRemovesTheContactConversationsAndMessages() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+        store.appendMessage(conversation.id(), message(conversation, "msg-1", "oi"), "trace-1");
+
+        store.deleteContactData(contact.id());
+
+        assertThat(store.findContactById(contact.id())).isEmpty();
+        assertThat(store.findConversationById(conversation.id())).isEmpty();
+        assertThat(store.messagesOf(conversation.id())).isEmpty();
+    }
+
     private InboundMessage message(Conversation conversation, String id, String text) {
         return new InboundMessage(id, conversation.botId(), source, contactRef, null,
                 MessageType.TEXT, text, null, Instant.parse("2026-11-29T12:00:00Z"), Map.of());

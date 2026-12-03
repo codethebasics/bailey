@@ -23,7 +23,8 @@ public record BotConfig(
         String outputJsonSchema,
         GuardrailLimits guardrailLimits,
         @Nullable BusinessHours businessHours,
-        Set<String> handoffKeywords
+        Set<String> handoffKeywords,
+        @Nullable String privacyNotice
 ) {
 
     public BotConfig {
@@ -49,6 +50,7 @@ public record BotConfig(
         private GuardrailLimits guardrailLimits;
         private @Nullable BusinessHours businessHours;
         private Set<String> handoffKeywords = Set.of();
+        private @Nullable String privacyNotice;
 
         public Builder systemPrompt(String systemPrompt) {
             this.systemPrompt = systemPrompt;
@@ -100,9 +102,14 @@ public record BotConfig(
             return this;
         }
 
+        public Builder privacyNotice(@Nullable String privacyNotice) {
+            this.privacyNotice = privacyNotice;
+            return this;
+        }
+
         public BotConfig build() {
             return new BotConfig(systemPrompt, strictKnowledge, knowledgeTopK, knowledgeMinScore, tools,
-                    maxToolIterations, outputJsonSchema, guardrailLimits, businessHours, handoffKeywords);
+                    maxToolIterations, outputJsonSchema, guardrailLimits, businessHours, handoffKeywords, privacyNotice);
         }
     }
 }

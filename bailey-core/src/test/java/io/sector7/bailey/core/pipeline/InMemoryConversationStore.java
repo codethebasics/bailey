@@ -2,6 +2,7 @@ package io.sector7.bailey.core.pipeline;
 
 import io.sector7.bailey.core.domain.BotId;
 import io.sector7.bailey.core.domain.Contact;
+import io.sector7.bailey.core.domain.ContactDataExport;
 import io.sector7.bailey.core.domain.ContactId;
 import io.sector7.bailey.core.domain.ContactRef;
 import io.sector7.bailey.core.domain.Conversation;
@@ -15,6 +16,7 @@ import io.sector7.bailey.core.port.HandoffTicket;
 import io.sector7.bailey.core.port.OptimisticLockException;
 import io.sector7.bailey.core.port.ToolCallRequest;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -110,6 +112,11 @@ final class InMemoryConversationStore implements ConversationStore {
     }
 
     @Override
+    public int countInboundMessages(ConversationId conversationId) {
+        return messagesByConversation.getOrDefault(conversationId, List.of()).size();
+    }
+
+    @Override
     public List<InboundMessage> findPendingInboundMessages(ConversationId conversationId) {
         List<InboundMessage> all = messagesByConversation.getOrDefault(conversationId, List.of());
         int consumed = consumedCountByConversation.getOrDefault(conversationId, 0);
@@ -155,6 +162,68 @@ final class InMemoryConversationStore implements ConversationStore {
     @Override
     public Optional<ToolCallRequest> takePendingToolCall(ConversationId conversationId) {
         return Optional.ofNullable(pendingToolCallByConversation.remove(conversationId));
+    }
+
+    @Override
+    public int purgeMessagesOlderThan(BotId botId, Instant cutoff) {
+        int purged = 0;
+        for (Conversation conversation : conversations.values()) {
+            if (!conversation.botId().equals(botId)) {
+                continue;
+            }
+            List<InboundMessage> messages = messagesByConversation.get(conversation.id());
+            if (messages == null) {
+                continue;
+            }
+            int before = messages.size();
+            messages.removeIf(message -> message.timestamp().isBefore(cutoff));
+            purged += before - messages.size();
+        }
+        return purged;
+    }
+
+    @Override
+    public Optional<ContactDataExport> exportContactData(ContactId contactId) {
+        Contact contact = contactsById.get(contactId);
+        if (contact == null) {
+            return Optional.empty();
+        }
+        List<ContactDataExport.ConversationExport> exports = new ArrayList<>();
+        for (Conversation conversation : conversations.values()) {
+            if (!conversation.contactId().equals(contactId)) {
+                continue;
+            }
+            List<ContactDataExport.StoredMessage> messages = messagesByConversation
+                    .getOrDefault(conversation.id(), List.of()).stream()
+                    .map(m -> new ContactDataExport.StoredMessage(
+                            "inbound", m.type(), m.text(),
+                            m.media() == null || m.media().url() == null ? null : m.media().url().toString(),
+                            m.timestamp()))
+                    .toList();
+            exports.add(new ContactDataExport.ConversationExport(conversation.id(), conversation.state(), messages));
+        }
+        return Optional.of(new ContactDataExport(contact, exports));
+    }
+
+    @Override
+    public void deleteContactData(ContactId contactId) {
+        List<ConversationId> toRemove = conversations.values().stream()
+                .filter(c -> c.contactId().equals(contactId))
+                .map(Conversation::id)
+                .toList();
+        for (ConversationId id : toRemove) {
+            conversations.remove(id);
+            messagesByConversation.remove(id);
+            sourceRefByConversation.remove(id);
+            consumedCountByConversation.remove(id);
+            handoffTicketByConversation.remove(id);
+            pendingCallbackUrlByConversation.remove(id);
+            pendingToolCallByConversation.remove(id);
+        }
+        Contact contact = contactsById.remove(contactId);
+        if (contact != null) {
+            contactsByKey.values().removeIf(c -> c.id().equals(contactId));
+        }
     }
 
     List<InboundMessage> messagesOf(ConversationId conversationId) {

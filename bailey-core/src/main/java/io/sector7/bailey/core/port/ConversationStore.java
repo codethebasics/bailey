@@ -2,6 +2,7 @@ package io.sector7.bailey.core.port;
 
 import io.sector7.bailey.core.domain.BotId;
 import io.sector7.bailey.core.domain.Contact;
+import io.sector7.bailey.core.domain.ContactDataExport;
 import io.sector7.bailey.core.domain.ContactId;
 import io.sector7.bailey.core.domain.ContactRef;
 import io.sector7.bailey.core.domain.Conversation;
@@ -10,6 +11,7 @@ import io.sector7.bailey.core.domain.InboundMessage;
 import io.sector7.bailey.core.domain.OutboundReply;
 import io.sector7.bailey.core.domain.SourceRef;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -39,6 +41,17 @@ public interface ConversationStore {
     Conversation save(Conversation conversation);
 
     void appendMessage(ConversationId conversationId, InboundMessage message, String traceId);
+
+    /**
+     * Quantas mensagens inbound esta conversa já recebeu, da primeira até
+     * agora (não só as pendentes de resposta, ao contrário de
+     * {@link #findPendingInboundMessages}) - usado para detectar o
+     * primeiro contato (ARCHITECTURE.md seção 16, M5: aviso de
+     * privacidade). {@code conversation.version()} não serve pra isso:
+     * só muda em transição de estado, não a cada turno - uma conversa
+     * pode ficar em {@code version() == 0} por muitos turnos.
+     */
+    int countInboundMessages(ConversationId conversationId);
 
     /**
      * Mensagens inbound ainda nao respondidas (desde a ultima chamada a
@@ -112,4 +125,27 @@ public interface ConversationStore {
      * respondivel indefinidamente.
      */
     Optional<ToolCallRequest> takePendingToolCall(ConversationId conversationId);
+
+    /**
+     * Apaga mensagens do bot mais antigas que {@code cutoff}
+     * (ARCHITECTURE.md seção 16, M5: "job de retenção que expurga
+     * mensagens e mídias vencidas") - devolve quantas foram apagadas.
+     * Só mensagens, não conversas/contatos - a conversa continua
+     * existindo, só sem o histórico vencido.
+     */
+    int purgeMessagesOlderThan(BotId botId, Instant cutoff);
+
+    /**
+     * Snapshot somente leitura de tudo que o core guarda sobre um
+     * contato (ARCHITECTURE.md seção 16, LGPD) - vazio se o contato não
+     * existir.
+     */
+    Optional<ContactDataExport> exportContactData(ContactId contactId);
+
+    /**
+     * Apaga o contato e tudo vinculado a ele (conversas, mensagens,
+     * handoffs, eventos de outbox, entregas de webhook, tool_calls) -
+     * ARCHITECTURE.md seção 16, LGPD. Sem efeito se o contato não existir.
+     */
+    void deleteContactData(ContactId contactId);
 }

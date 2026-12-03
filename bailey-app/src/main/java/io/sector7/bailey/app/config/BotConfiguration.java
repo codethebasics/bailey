@@ -43,6 +43,7 @@ public class BotConfiguration {
                         properties.guardrails().minConfidenceWhenStrict()))
                 .businessHours(toBusinessHours(properties.businessHours()))
                 .handoffKeywords(properties.handoffKeywords() == null ? Set.of() : Set.copyOf(properties.handoffKeywords()))
+                .privacyNotice(properties.privacyNotice())
                 .build();
     }
 

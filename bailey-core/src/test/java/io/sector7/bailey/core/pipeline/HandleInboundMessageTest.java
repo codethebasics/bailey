@@ -461,4 +461,33 @@ class HandleInboundMessageTest {
         Conversation conversation = store.findOrCreateConversation(botId, store.findOrCreateContact(botId, contactRef), source);
         assertThat(store.takePendingToolCall(conversation.id())).isEmpty();
     }
+
+    @Test
+    void prependsThePrivacyNoticeOnTheFirstMessageOfANewConversationWhenConfigured() {
+        knowledge.withChunks(List.of(new KnowledgeChunk("doc-1", "info", 0.9, java.util.Map.of())));
+        llm.willReturn(new LlmResponse(List.of(new ReplyPart.Text("Oi! Tudo sim.")), List.of(), 0.9, null));
+        BotConfig config = baseConfig().privacyNotice("Tratamos seus dados conforme a LGPD.").build();
+
+        Optional<OutboundReply> result = handler.handle(message("msg-1", "oi"), "trace-1", config);
+
+        assertThat(result).isPresent();
+        assertThat(result.get().messages()).containsExactly(
+                new ReplyPart.Text("Tratamos seus dados conforme a LGPD."),
+                new ReplyPart.Text("Oi! Tudo sim."));
+    }
+
+    @Test
+    void doesNotRepeatThePrivacyNoticeOnASecondMessageOfTheSameConversation() {
+        knowledge.withChunks(List.of(new KnowledgeChunk("doc-1", "info", 0.9, java.util.Map.of())));
+        llm.willReturn(
+                new LlmResponse(List.of(new ReplyPart.Text("Oi! Tudo sim.")), List.of(), 0.9, null),
+                new LlmResponse(List.of(new ReplyPart.Text("De novo, oi!")), List.of(), 0.9, null));
+        BotConfig config = baseConfig().privacyNotice("Tratamos seus dados conforme a LGPD.").build();
+        handler.handle(message("msg-1", "oi"), "trace-1", config);
+
+        Optional<OutboundReply> result = handler.handle(message("msg-2", "oi de novo"), "trace-2", config);
+
+        assertThat(result).isPresent();
+        assertThat(result.get().messages()).containsExactly(new ReplyPart.Text("De novo, oi!"));
+    }
 }
