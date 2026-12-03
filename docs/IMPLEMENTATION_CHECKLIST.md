@@ -538,6 +538,65 @@ lê os eventos pendentes e entrega por HTTP a quem assinou.
 
 ---
 
+## M6 — Provisionamento automatizado (SaaS de agentes) — PROPOSTO, NÃO INICIADO
+
+Decisão de arquitetura: ver `docs/adr/0011-saas-via-n-instancias-isoladas-nao-multi-tenant.md`.
+A Bailey continua um bot por instância — isto **não é** um checklist de
+multi-tenancy. É o que falta pra um painel externo conseguir
+provisionar/reconfigurar instâncias da Bailey por automação, e pra um
+cliente conseguir instalar a mesma imagem isolada na própria máquina
+sem fricção. Nenhum item abaixo foi começado; marcar como `[x]` só
+quando implementado e testado, como nos marcos anteriores.
+
+- [ ] **Bootstrap de API key sem acesso direto ao banco.** Hoje a
+      primeira chave de uma instância nova só existe via `INSERT` manual
+      em `api_keys` — inviável pra um provisionamento automatizado.
+      Opção mais simples: uma variável de ambiente
+      (`BAILEY_BOOTSTRAP_API_KEY`) que, só se a tabela `api_keys`
+      estiver vazia no boot, insere uma chave com todos os escopos.
+      Idempotente (não repete em reinícios subsequentes).
+- [ ] **Oficializar "arquivo de config por agente" como unidade de
+      provisionamento.** `bailey.bot.tools.http[]` é uma lista indexada
+      — já sabemos (ver Histórico de `feature/adapter-llm-tool-calling`)
+      que bind por variável de ambiente isolada por campo é frágil.
+      Documentar e suportar oficialmente montar um `application.yml`
+      (ou `.properties`) completo por agente via volume/ConfigMap, em
+      vez de depender de env vars por campo pra configs com listas.
+- [ ] **Incluir `bot_id`/identificador da instância em todo alerta.**
+      `WebhookDeliveryJob` já inclui `bot_id` na mensagem;
+      `FallbackLlmPort` não inclui nenhum identificador. Se várias
+      instâncias apontarem pro mesmo canal de alerta (Telegram) pra
+      centralizar observabilidade, hoje não dá pra saber qual agente
+      disparou um alerta de LLM esgotado.
+- [ ] **Parametrizar portas do `docker-compose.yml`.** `8080:8080` e
+      `5432:5432` são fixos — subir duas instâncias no mesmo host
+      colide. Tornar configurável por variável de ambiente
+      (`${APP_PORT:-8080}:8080`), e documentar que múltiplas instâncias
+      em produção devem ficar atrás de um reverse proxy/ingress
+      (roteamento por subdomínio ou path por cliente), não expostas
+      direto por porta.
+- [ ] **Publicar a imagem Docker versionada num registry** (GHCR ou
+      equivalente), via CI. Hoje não existe pipeline nenhum
+      (`.github/workflows` não existe) — tanto o painel quanto um
+      cliente que queira self-host precisam clonar o repositório e
+      buildar localmente. Isso é o maior ponto de fricção pra "cliente
+      instala isolado na própria máquina" ser self-serve de verdade.
+- [ ] **Runbook de provisionamento de uma instância nova** (documentação,
+      não necessariamente código): ordem exata de passos — subir
+      Postgres, subir app (Flyway migra automaticamente), bootstrap da
+      API key, primeira chamada de smoke test. Hoje esse conhecimento
+      está espalhado entre `docker-compose.yml`, `.env.example` e a
+      cabeça de quem implementou — não está escrito em lugar nenhum
+      como sequência.
+
+**Fora de escopo deliberado deste marco** (ver ADR 0011): carregar bots
+de uma tabela em runtime, API de administração de bots dentro da
+Bailey, qualquer forma de um processo servir mais de um bot. Se isso
+vier a ser necessário, é uma decisão nova, não uma extensão deste
+checklist.
+
+---
+
 ## Tags de entrega (marcos M1–M5)
 
 Uma tag só é criada quando um **marco inteiro do roadmap** (`AGENTS.md` —
