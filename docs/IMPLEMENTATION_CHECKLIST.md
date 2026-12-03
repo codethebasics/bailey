@@ -495,10 +495,13 @@ lê os eventos pendentes e entrega por HTTP a quem assinou.
 
 ## 24. M5 — App: API de administração da KB e LGPD
 
-- [ ] `POST`/`DELETE /v1/kb/documents` (escopo `kb:write`) usando
-      `KnowledgePort` já existente — sem lógica nova, só DTOs +
-      controller — `feature/app-kb-admin-api`
-- [ ] `GET /v1/contacts/{externalId}/export` e
+- [x] `POST`/`DELETE /v1/kb/documents` (escopo `kb:write`) usando
+      `KnowledgePort` já existente — `UpsertKnowledgeDocument`/
+      `DeleteKnowledgeDocument` (novos, core/pipeline) são wrappers
+      finos só pra preservar a regra do ArchUnit (controller não chama
+      adaptador direto, só serviço do core) — sem lógica nova de
+      verdade — `feature/app-kb-admin-api`
+- [x] `GET /v1/contacts/{externalId}/export` e
       `DELETE /v1/contacts/{externalId}` (escopo `lgpd:write`) usando os
       casos de uso de LGPD do item 22 — mesma branch acima
 
@@ -2714,6 +2717,37 @@ código sem depender da sessão de chat que o gerou.
 - Testes: `TelegramAlertPortTest` (sucesso, 5xx da API e host
   inalcançável sem lançar) via WireMock, mesmo padrão dos outros
   adapters.
+
+### `feature/app-kb-admin-api` (M5, seção 24 — API de administração da KB e LGPD)
+
+- **Motivo:** fecha a seção 24 do M5 — `KnowledgePort`/`ConversationStore`
+  já tinham tudo que a API precisa desde itens anteriores; faltava só
+  expor via HTTP.
+- **Resolve:**
+  - `UpsertKnowledgeDocument`/`DeleteKnowledgeDocument` (novos,
+    core/pipeline): wrappers finos sobre `KnowledgePort` - sem lógica
+    nova de verdade, existem só pra `KnowledgeAdminController` não
+    chamar um adaptador direto (regra do ArchUnit).
+  - `KnowledgeAdminController`: `POST`/`DELETE /v1/kb/documents`,
+    escopo `kb:write`. `bot_id` vem de `BotProperties` (instância de
+    bot único), não do corpo da requisição - mesmo padrão de
+    `WebhookSubscriptionsController`.
+  - `ContactDataController`: `GET /v1/contacts/{externalId}/export` e
+    `DELETE /v1/contacts/{externalId}`, escopo `lgpd:write`, usando
+    `ExportContactData`/`DeleteContactData` (seção 22). Resposta do
+    export montada manualmente em `snake_case` (não o record
+    `ContactDataExport` serializado direto) - mesmo padrão de
+    `MessagesController`/`ConversationsController`, consistente com o
+    resto da API.
+  - `SecurityConfiguration`: `kb:write`/`lgpd:write` deixam de ser
+    escopos "antecipados" (citados em comentário desde M3) e passam a
+    valer de verdade nas novas rotas.
+  - Testes: `KnowledgeAdminControllerTest`/`ContactDataControllerTest`
+    (`@WebMvcTest`, mesmo padrão de `ConversationsControllerTest`/
+    `WebhookSubscriptionsControllerTest`); `StaticKnowledgePort` (core,
+    teste) ganha rastreamento de chamadas em vez de lançar
+    `UnsupportedOperationException` - nenhum teste existente dependia
+    do throw.
 
 ---
 
