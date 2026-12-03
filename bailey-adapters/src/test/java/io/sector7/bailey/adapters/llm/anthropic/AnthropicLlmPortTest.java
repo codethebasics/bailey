@@ -8,6 +8,10 @@ import io.sector7.bailey.core.port.LlmMessage;
 import io.sector7.bailey.core.port.LlmRequest;
 import io.sector7.bailey.core.port.LlmResponse;
 import io.sector7.bailey.core.port.LlmRole;
+import io.sector7.bailey.core.port.ToolCallRequest;
+import io.sector7.bailey.core.port.ToolContext;
+import io.sector7.bailey.core.port.ToolPort;
+import io.sector7.bailey.core.port.ToolResult;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.anthropic.AnthropicChatOptions;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -28,6 +32,32 @@ class AnthropicLlmPortTest {
 
     private LlmRequest request(List<LlmMessage> history, String userMessage) {
         return new LlmRequest("Voce atende a Clinica Sorriso.", history, List.of(), "{}");
+    }
+
+    private LlmRequest requestWithTools(List<ToolPort> tools) {
+        return new LlmRequest("Voce atende a Clinica Sorriso.", List.of(), tools, "{}");
+    }
+
+    private static final class StubToolPort implements ToolPort {
+        @Override
+        public String name() {
+            return "consultar_horarios";
+        }
+
+        @Override
+        public String description() {
+            return "Consulta horarios disponiveis na agenda.";
+        }
+
+        @Override
+        public String inputJsonSchema() {
+            return "{\"type\":\"object\"}";
+        }
+
+        @Override
+        public ToolResult execute(String inputJson, ToolContext ctx) {
+            throw new UnsupportedOperationException();
+        }
     }
 
     @Test
@@ -82,6 +112,36 @@ class AnthropicLlmPortTest {
                 new ReplyPart.Text("Vou te transferir."), new ReplyPart.Text("Um momento."));
         assertThat(response.handoff().reason()).isEqualTo(HandoffReason.SENTIMENT);
         assertThat(response.handoff().department()).isEqualTo("atendimento");
+    }
+
+    @Test
+    void describesAvailableToolsInTheSystemPrompt() {
+        chatModel.willRespondWith("""
+                {"messages": [{"text": "ok"}], "confidence": 0.9, "handoff": null}
+                """);
+
+        llmPort.generate(requestWithTools(List.of(new StubToolPort())));
+
+        String systemPrompt = chatModel.lastPrompt().getInstructions().get(0).getText();
+        assertThat(systemPrompt).contains("consultar_horarios");
+        assertThat(systemPrompt).contains("Consulta horarios disponiveis na agenda.");
+        assertThat(systemPrompt).contains("{\"type\":\"object\"}");
+    }
+
+    @Test
+    void parsesToolCallsFromTheStructuredResponse() {
+        chatModel.willRespondWith("""
+                {
+                  "messages": [],
+                  "confidence": 0.5,
+                  "handoff": null,
+                  "tool_calls": [{"tool_name": "consultar_horarios", "input": "{}"}]
+                }
+                """);
+
+        LlmResponse response = llmPort.generate(requestWithTools(List.of(new StubToolPort())));
+
+        assertThat(response.toolCalls()).containsExactly(new ToolCallRequest("consultar_horarios", "{}"));
     }
 
     @Test

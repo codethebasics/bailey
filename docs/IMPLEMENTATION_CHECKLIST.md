@@ -352,7 +352,7 @@ lê os eventos pendentes e entrega por HTTP a quem assinou.
 
 ## 17. M4 — Adapters: ativa chamada de ferramentas no LlmPort
 
-- [ ] `AnthropicLlmPort`: `OUTPUT_SCHEMA` ganha `tool_calls` (array de
+- [x] `AnthropicLlmPort`: `OUTPUT_SCHEMA` ganha `tool_calls` (array de
       `{tool_name, input}`); ferramentas disponíveis (`request.tools()`)
       entram descritas no prompt (nome, descrição, JSON Schema de
       entrada) — mesmo mecanismo de saída estruturada já usado (Claude
@@ -2296,6 +2296,35 @@ código sem depender da sessão de chat que o gerou.
     executa e reconsulta o LLM, recusa não executa nem chama o LLM de
     novo), `FakeConversationStoreTest`/`PostgresConversationStoreTest`
     (save/take do pendente).
+
+### `feature/adapter-llm-tool-calling` (M4, seção 17 — ativa chamada de ferramentas)
+
+- **Motivo:** descoberta ao planejar o M4 (ver entrada acima): o loop de
+  ferramentas do `Agent` nunca disparava de verdade porque
+  `AnthropicLlmPort` nunca oferecia `request.tools()` ao LLM nem lia um
+  `tool_calls` da resposta — o campo sempre vinha vazio por desenho (M1),
+  documentado na própria classe como pendente para quando houvesse
+  `ToolPort` concreto.
+- **Resolve:**
+  - `OUTPUT_SCHEMA` ganha a propriedade `tool_calls` (array de
+    `{tool_name, input}`, `input` como string JSON — mesmo contrato de
+    `ToolCallRequest`), com `additionalProperties: false` no node do
+    item (obrigatório em todo node `object` para a Anthropic aceitar o
+    schema, mesma regra já documentada na classe). Não marcada como
+    `required`: ausente na resposta (ex. quando não há ferramentas) vira
+    lista vazia por código, não erro.
+  - Claude não tem um "cardápio de funções" fora do `tool_use` nativo
+    (não usado aqui — teria que modelar o pareamento `tool_use`/`tool_result`
+    que `ToolCallRequest`/`ToolResult` não cobrem hoje): as ferramentas
+    disponíveis entram descritas em texto no system prompt (nome,
+    descrição, JSON Schema de entrada), mesmo tratamento já dado aos
+    trechos da KB pelo `Agent` (core) — referência pro modelo decidir,
+    não instrução de fora do bot.
+  - `AnthropicLlmPortTest` ganha `describesAvailableToolsInTheSystemPrompt`
+    e `parsesToolCallsFromTheStructuredResponse`; o teste existente
+    `theOutputSchemaDeclaresAdditionalPropertiesFalseOnEveryObjectNode`
+    (recursivo sobre o schema inteiro) cobre o node novo sem precisar de
+    alteração.
 
 ---
 

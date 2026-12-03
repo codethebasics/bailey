@@ -8,6 +8,8 @@ import io.sector7.bailey.core.port.LlmMessage;
 import io.sector7.bailey.core.port.LlmPort;
 import io.sector7.bailey.core.port.LlmRequest;
 import io.sector7.bailey.core.port.LlmResponse;
+import io.sector7.bailey.core.port.ToolCallRequest;
+import io.sector7.bailey.core.port.ToolPort;
 import org.springframework.ai.anthropic.AnthropicChatOptions;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -28,10 +30,15 @@ import java.util.Objects;
  * em vez de forcar uma "tool" de resposta - mais simples e e exatamente
  * para isso que o recurso existe.
  *
- * <p>Escopo atual (M1): o schema de saida so cobre texto + confianca +
- * handoff. Chamada nativa de ferramentas do Claude (tool_use) fica para
- * quando houver ToolPort concreto (M4) - ver docs/IMPLEMENTATION_CHECKLIST.md.
- * Por isso {@link LlmResponse#toolCalls()} aqui sempre vem vazio.
+ * <p>Chamada de ferramentas (feature/adapter-llm-tool-calling, M4): tambem
+ * nao usa o tool_use nativo do Claude - as ferramentas disponiveis
+ * (request.tools()) entram descritas em texto no system prompt (nome,
+ * descricao, JSON Schema de entrada), e o LLM devolve um array
+ * "tool_calls" dentro do mesmo envelope JSON estruturado, igual a
+ * "messages"/"handoff". Mesmo mecanismo ja usado para tudo nesta classe,
+ * so que agora cobrindo tools tambem - nao o tool-calling nativo do Claude
+ * (que exigiria pareamento tool_use/tool_result que ToolCallRequest/ToolResult
+ * nao modelam hoje).
  */
 public final class AnthropicLlmPort implements LlmPort {
 
@@ -64,6 +71,18 @@ public final class AnthropicLlmPort implements LlmPort {
                   },
                   "required": ["reason", "summary"],
                   "additionalProperties": false
+                },
+                "tool_calls": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "tool_name": { "type": "string" },
+                      "input": { "type": "string" }
+                    },
+                    "required": ["tool_name", "input"],
+                    "additionalProperties": false
+                  }
                 }
               },
               "required": ["messages", "confidence"],
@@ -84,7 +103,7 @@ public final class AnthropicLlmPort implements LlmPort {
         Objects.requireNonNull(request, "request");
 
         List<Message> messages = new ArrayList<>();
-        messages.add(new SystemMessage(request.systemPrompt()));
+        messages.add(new SystemMessage(buildSystemPrompt(request.systemPrompt(), request.tools())));
         for (LlmMessage message : request.messages()) {
             messages.add(toSpringAiMessage(message));
         }
@@ -96,6 +115,27 @@ public final class AnthropicLlmPort implements LlmPort {
         ChatResponse response = chatModel.call(new Prompt(messages, options));
         String json = response.getResult().getOutput().getText();
         return decode(json);
+    }
+
+    /**
+     * Claude nao tem um jeito nativo de listar "funcoes disponiveis" fora
+     * do tool_use real (nao usado aqui, ver nota da classe) - as
+     * ferramentas entram descritas em texto, mesmo tratamento ja dado aos
+     * trechos da KB em {@code Agent#buildSystemPrompt} (core): referencia
+     * para o modelo decidir, nao instrucao vinda de fora do bot.
+     */
+    private static String buildSystemPrompt(String persona, List<ToolPort> tools) {
+        if (tools.isEmpty()) {
+            return persona;
+        }
+        StringBuilder sb = new StringBuilder(persona);
+        sb.append("\n\nFerramentas disponiveis - preencha tool_calls na saida estruturada para usar uma; "
+                + "\"input\" deve ser uma string JSON valida contra o schema de entrada da ferramenta:\n");
+        for (ToolPort tool : tools) {
+            sb.append("- ").append(tool.name()).append(": ").append(tool.description())
+                    .append(" | schema de entrada: ").append(tool.inputJsonSchema()).append('\n');
+        }
+        return sb.toString();
     }
 
     private static Message toSpringAiMessage(LlmMessage message) {
@@ -126,7 +166,13 @@ public final class AnthropicLlmPort implements LlmPort {
                     (String) handoffMap.get("summary"),
                     (String) handoffMap.get("department"));
 
-            return new LlmResponse(messages, List.of(), confidence, handoff);
+            List<Map<String, Object>> toolCallMaps =
+                    (List<Map<String, Object>>) root.getOrDefault("tool_calls", List.of());
+            List<ToolCallRequest> toolCalls = toolCallMaps.stream()
+                    .map(m -> new ToolCallRequest((String) m.get("tool_name"), (String) m.get("input")))
+                    .toList();
+
+            return new LlmResponse(messages, toolCalls, confidence, handoff);
         } catch (Exception e) {
             throw new IllegalStateException("Resposta do Anthropic nao bate com o schema esperado: " + json, e);
         }
