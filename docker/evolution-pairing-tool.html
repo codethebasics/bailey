@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Evolution — ferramenta local de pareamento</title>
+<style>
+  body { font-family: -apple-system, "Segoe UI", system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; padding: 2rem; background: #15171a; color: #eef0f2; }
+  h1 { font-size: 1.15rem; margin-bottom: 0.25rem; }
+  p.hint { color: #9a9ea5; font-size: 0.85rem; max-width: 420px; text-align: center; margin: 0 0 1.5rem; }
+  form { display: flex; flex-direction: column; gap: 0.5rem; width: 320px; margin-bottom: 1.5rem; }
+  label { font-size: 0.78rem; color: #9a9ea5; }
+  input { padding: 0.5rem; border-radius: 4px; border: 1px solid #33363b; background: #1f2227; color: #eef0f2; font-family: ui-monospace, Consolas, monospace; font-size: 0.85rem; }
+  button { margin-top: 0.5rem; padding: 0.6rem; border-radius: 4px; border: none; background: #2e7d6b; color: white; font-weight: 600; cursor: pointer; }
+  #status { font-family: ui-monospace, Consolas, monospace; margin: 0.5rem 0 1rem; color: #9a9ea5; }
+  #status.open { color: #4fb89d; font-weight: bold; }
+  img { width: 280px; height: 280px; border-radius: 8px; background: #fff; display: none; }
+  #err { color: #e06c6c; margin-top: 1rem; max-width: 400px; text-align: center; font-size: 0.85rem; }
+</style>
+</head>
+<body>
+  <h1>Pareamento Evolution (uso local/dev)</h1>
+  <p class="hint">
+    Ferramenta de desenvolvimento, não é a UI de produção — em produção
+    o painel do cliente deve oferecer isso (ver docs/PROVISIONING_RUNBOOK.md).
+    Nada aqui é salvo além do seu navegador (localStorage).
+  </p>
+
+  <form id="cfg" onsubmit="return false;">
+    <label>Base URL do Evolution</label>
+    <input id="baseUrl" value="http://localhost:8081" />
+    <label>Instance name</label>
+    <input id="instance" value="bailey-teste" />
+    <label>API key (global ou da instance)</label>
+    <input id="apiKey" type="password" value="" placeholder="cole a EVOLUTION_GLOBAL_API_KEY do seu docker/.env" />
+    <button onclick="start()">Conectar / gerar QR</button>
+  </form>
+
+  <div id="status"></div>
+  <img id="qr" alt="QR code" />
+  <div id="err"></div>
+
+  <script>
+    const els = {
+      baseUrl: document.getElementById("baseUrl"),
+      instance: document.getElementById("instance"),
+      apiKey: document.getElementById("apiKey"),
+      status: document.getElementById("status"),
+      img: document.getElementById("qr"),
+      err: document.getElementById("err"),
+    };
+
+    ["baseUrl", "instance", "apiKey"].forEach((k) => {
+      const saved = localStorage.getItem("evo_" + k);
+      if (saved) els[k].value = saved;
+      els[k].addEventListener("change", () => localStorage.setItem("evo_" + k, els[k].value));
+    });
+
+    let stopped = true;
+
+    async function start() {
+      stopped = false;
+      els.img.style.display = "block";
+      tick();
+    }
+
+    async function tick() {
+      if (stopped) return;
+      const baseUrl = els.baseUrl.value.replace(/\/$/, "");
+      const instance = els.instance.value;
+      const apiKey = els.apiKey.value;
+
+      try {
+        const stateRes = await fetch(`${baseUrl}/instance/connectionState/${instance}`, { headers: { apikey: apiKey } });
+        const stateData = await stateRes.json();
+        const state = stateData?.instance?.state;
+        els.status.textContent = "estado: " + state;
+        els.status.classList.toggle("open", state === "open");
+
+        if (state === "open") {
+          els.status.textContent = "PAREADO! pode fechar esta página.";
+          stopped = true;
+          return;
+        }
+
+        const qrRes = await fetch(`${baseUrl}/instance/connect/${instance}`, { headers: { apikey: apiKey } });
+        const qrData = await qrRes.json();
+        if (qrData.base64) {
+          els.img.src = qrData.base64;
+          els.err.textContent = "";
+        } else if (qrData.message) {
+          els.err.textContent = JSON.stringify(qrData.message);
+        }
+      } catch (e) {
+        els.err.textContent = "Erro ao falar com o Evolution: " + e.message;
+      }
+      setTimeout(tick, 5000);
+    }
+  </script>
+</body>
+</html>

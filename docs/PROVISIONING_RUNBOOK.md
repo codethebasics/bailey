@@ -77,6 +77,77 @@
    `POST /v1/kb/documents` (escopo `kb:write`, mesma chave) — não exige
    reiniciar a instância (ver `docs/INTEGRATION_GUIDE.md` seção 7).
 
+## Testar o canal Evolution (WhatsApp self-hosted) localmente
+
+`docker/docker-compose.evolution.yml` sobe um servidor Evolution API
+completo (Postgres + Redis próprios, independentes dos da Bailey) só
+pra desenvolvimento/teste — não é infraestrutura de produção, e não é
+parte da Bailey (ver ADR 0011: é um serviço externo, consumido via
+`EvolutionChannelAdapter`, do jeito que a instância de produção de um
+cliente também seria).
+
+1. **Suba os dois juntos** (mesma rede, Bailey enxerga o Evolution pelo
+   nome do serviço):
+   ```bash
+   docker compose --env-file docker/.env -f docker/docker-compose.yml -f docker/docker-compose.evolution.yml up -d
+   ```
+   Preencha `EVOLUTION_GLOBAL_API_KEY`/`EVOLUTION_DB_PASSWORD`/`EVOLUTION_PORT`
+   no `docker/.env` (ver `.env.example`) — são do **servidor** Evolution
+   em si, diferentes de `EVOLUTION_API_KEY`/`EVOLUTION_INSTANCE_NAME`/
+   `EVOLUTION_BASE_URL`, que são a Bailey *se conectando* a uma instance
+   já criada.
+
+2. **Crie uma instance e pareie:**
+   ```bash
+   curl -X POST http://localhost:${EVOLUTION_PORT:-8081}/instance/create \
+     -H "Content-Type: application/json" -H "apikey: $EVOLUTION_GLOBAL_API_KEY" \
+     -d '{"instanceName": "<nome>", "integration": "WHATSAPP-BAILEYS", "qrcode": true}'
+   ```
+   Abra `docker/evolution-pairing-tool.html` no navegador (preencha
+   base URL/instance/API key no formulário — nada fica salvo além do
+   seu próprio navegador) e escaneie o QR em **WhatsApp → Aparelhos
+   conectados → Conectar aparelho**. O QR do Baileys expira em
+   segundos; a ferramenta busca um novo sozinha a cada 5s até parear.
+
+3. **Configure o webhook da instance** apontando pro container da
+   Bailey (nome do serviço `app`, não `localhost`):
+   ```bash
+   curl -X POST http://localhost:${EVOLUTION_PORT:-8081}/webhook/set/<nome> \
+     -H "Content-Type: application/json" -H "apikey: $EVOLUTION_GLOBAL_API_KEY" \
+     -d '{"webhook": {"enabled": true, "url": "http://app:8080/channels/evolution/<nome>/webhook", "headers": {"apikey": "<a mesma EVOLUTION_GLOBAL_API_KEY>"}, "events": ["MESSAGES_UPSERT"]}}'
+   ```
+
+4. **Ligue o canal na Bailey** (`docker/.env`): `EVOLUTION_ENABLED=true`,
+   `EVOLUTION_INSTANCE_NAME=<nome>`, `EVOLUTION_API_KEY=<mesma chave>`,
+   `EVOLUTION_BASE_URL=http://evolution-api:8080` — recrie só o
+   container `app` pra aplicar (`docker compose ... up -d app`).
+
+**Se desconectar** (alguém remove o aparelho em "Aparelhos conectados"):
+a instance continua existindo no Evolution, só com `state: close` —
+não precisa recriar nada, só repetir o passo 2 (a ferramenta de
+pareamento já busca um QR novo).
+
+### Como isso funcionaria em produção (decisão do painel, não da Bailey)
+
+A Evolution API, ao contrário da Bailey, **já é multi-tenant por
+natureza** — um servidor Evolution aguenta várias `instance` (um número
+de WhatsApp cada) ao mesmo tempo. Isso abre duas formas de organizar:
+
+- **Um Evolution compartilhado**, uma `instance` por cliente dentro
+  dele — mais barato de operar, mas os dados de sessão de todos os
+  clientes ficam no mesmo banco do Evolution.
+- **Um Evolution por cliente** (junto com a instância isolada da
+  Bailey) — mais isolamento, mesmo modelo de N-instâncias-isoladas já
+  adotado pra Bailey, custo de infra maior.
+
+Em qualquer dos dois casos, **o pareamento (mostrar o QR pro cliente)
+precisa de uma interface** — o cliente final não vai rodar `curl`. Essa
+interface pertence ao **painel** (chama a API do Evolution direto:
+criar a instance, buscar o QR, mostrar status de conexão), não à
+Bailey — a Bailey só recebe/envia mensagem depois que o canal já está
+pareado e configurado, do mesmo jeito que ela também não sabe nada
+sobre como um número chegou a existir na Cloud API oficial.
+
 ## Decomissionar uma instância
 
 Pare e remova o container e, se a instância for mesmo encerrada (não
