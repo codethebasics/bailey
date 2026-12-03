@@ -3,6 +3,7 @@ package io.sector7.bailey.adapters.store.postgres;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.sector7.bailey.core.domain.BotId;
 import io.sector7.bailey.core.domain.Contact;
+import io.sector7.bailey.core.domain.ContactDataExport;
 import io.sector7.bailey.core.domain.ContactId;
 import io.sector7.bailey.core.domain.ContactRef;
 import io.sector7.bailey.core.domain.Conversation;
@@ -23,7 +24,9 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import java.net.URI;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -318,6 +321,79 @@ public final class PostgresConversationStore implements ConversationStore {
                     .update();
         }
         return pending;
+    }
+
+    @Override
+    public int countInboundMessages(ConversationId conversationId) {
+        return jdbcClient.sql("SELECT count(*) FROM messages WHERE conversation_id = :id AND direction = 'inbound'")
+                .param("id", conversationId.value())
+                .query(Integer.class)
+                .single();
+    }
+
+    /**
+     * {@code cutoff} vira {@link Timestamp} explicito, não um
+     * {@code java.time.Instant} direto - o driver JDBC do Postgres não
+     * infere o tipo SQL de um {@code Instant} puro (confirmado rodando
+     * de verdade). Diferente de {@link #markOutboundSent}, aqui não é
+     * um problema misturar o relógio da aplicação com o do banco: a
+     * janela de retenção é medida em dias, não seria afetada por um
+     * desvio de relógio de segundos.
+     */
+    @Override
+    public int purgeMessagesOlderThan(BotId botId, Instant cutoff) {
+        return jdbcClient.sql("""
+                        DELETE FROM messages
+                        WHERE created_at < :cutoff
+                          AND conversation_id IN (SELECT id FROM conversations WHERE bot_id = :botId)
+                        """)
+                .param("cutoff", Timestamp.from(cutoff))
+                .param("botId", botId.value())
+                .update();
+    }
+
+    @Override
+    public Optional<ContactDataExport> exportContactData(ContactId contactId) {
+        Optional<Contact> contact = findContactById(contactId);
+        if (contact.isEmpty()) {
+            return Optional.empty();
+        }
+
+        List<Conversation> conversations = jdbcClient.sql("SELECT * FROM conversations WHERE contact_id = :contactId")
+                .param("contactId", contactId.value())
+                .query(PostgresConversationStore::mapConversation)
+                .list();
+
+        List<ContactDataExport.ConversationExport> exports = new ArrayList<>();
+        for (Conversation conversation : conversations) {
+            List<ContactDataExport.StoredMessage> messages = jdbcClient.sql("""
+                            SELECT direction, type, content, media_url, created_at
+                            FROM messages WHERE conversation_id = :conversationId ORDER BY created_at ASC
+                            """)
+                    .param("conversationId", conversation.id().value())
+                    .query((rs, rowNum) -> new ContactDataExport.StoredMessage(
+                            rs.getString("direction"),
+                            MessageType.valueOf(rs.getString("type")),
+                            rs.getString("content"),
+                            rs.getString("media_url"),
+                            rs.getTimestamp("created_at").toInstant()))
+                    .list();
+            exports.add(new ContactDataExport.ConversationExport(conversation.id(), conversation.state(), messages));
+        }
+        return Optional.of(new ContactDataExport(contact.get(), exports));
+    }
+
+    /**
+     * Apaga só o contato - conversas, mensagens, handoffs, eventos de
+     * outbox, entregas de webhook e tool_calls vinculados saem por
+     * cascade (V13__contact_data_cascade_delete.sql), não por uma
+     * sequência de DELETEs mantida à mão aqui.
+     */
+    @Override
+    public void deleteContactData(ContactId contactId) {
+        jdbcClient.sql("DELETE FROM contacts WHERE id = :id")
+                .param("id", contactId.value())
+                .update();
     }
 
     /**

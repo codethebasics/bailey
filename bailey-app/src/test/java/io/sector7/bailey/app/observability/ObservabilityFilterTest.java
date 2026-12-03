@@ -17,7 +17,7 @@ import static org.mockito.Mockito.mock;
 class ObservabilityFilterTest {
 
     private final BotProperties botProperties = new BotProperties(
-            "clinica-sorriso", "prompt", null, null, 1, null, null, null);
+            "clinica-sorriso", "prompt", null, null, 1, null, null, null, null, null);
     private final ObservabilityFilter filter = new ObservabilityFilter(botProperties);
 
     @AfterEach

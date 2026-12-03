@@ -140,7 +140,7 @@ public final class HandleInboundMessage {
         PolicyDecision policyDecision = policies.evaluate(
                 conversation, resolvedMessage, contact, config.businessHours(), config.handoffKeywords());
 
-        return switch (policyDecision) {
+        Optional<OutboundReply> result = switch (policyDecision) {
             case PolicyDecision.BlockSilently blocked -> {
                 if (isHandoffActive(conversation.state())) {
                     dispatcher.forwardToHandoff(conversation, resolvedMessage);
@@ -160,6 +160,32 @@ public final class HandleInboundMessage {
             case PolicyDecision.DeclineToolCall ignored -> Optional.of(dispatchReply(
                     resolvedMessage, conversation, List.of(new ReplyPart.Text(TOOL_DECLINED_MESSAGE)), null, List.of()));
         };
+        return prependPrivacyNoticeIfFirstContact(result, conversation, config);
+    }
+
+    /**
+     * Aviso de privacidade no primeiro contato (ARCHITECTURE.md seção 16,
+     * M5), configurável por bot. {@code countInboundMessages == 1} é o
+     * sinal de "esta é a primeira mensagem desta conversa" (a mensagem
+     * atual, já persistida pelo {@code Ingest}, é a única) -
+     * aproximação de "primeiro contato", não uma garantia por contato
+     * entre canais diferentes (se o mesmo contato falar por dois canais,
+     * cada conversa nova dispara o aviso uma vez). {@code conversation.version()}
+     * não serve pra isso: só muda em transição de estado, não a cada
+     * turno. Limitação conhecida: só cobre o caminho síncrono - uma
+     * primeira mensagem deferida pro Buffer (resposta vazia aqui) não
+     * leva o aviso quando o turno combinado for despachado depois.
+     */
+    private Optional<OutboundReply> prependPrivacyNoticeIfFirstContact(
+            Optional<OutboundReply> result, Conversation conversation, BotConfig config) {
+        if (result.isEmpty() || config.privacyNotice() == null || store.countInboundMessages(conversation.id()) != 1) {
+            return result;
+        }
+        OutboundReply reply = result.get();
+        List<ReplyPart> messages = new ArrayList<>();
+        messages.add(new ReplyPart.Text(config.privacyNotice()));
+        messages.addAll(reply.messages());
+        return Optional.of(new OutboundReply(reply.conversationId(), messages, reply.handoff(), reply.events()));
     }
 
     /**

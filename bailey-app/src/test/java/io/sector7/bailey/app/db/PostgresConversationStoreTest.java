@@ -317,4 +317,82 @@ class PostgresConversationStoreTest {
         assertThat(store.findIdempotentReply(botId, new SourceRef("evolution", null, null), "msg-1")).isEmpty();
         assertThat(store.findIdempotentReply(botId, source, "msg-2")).isEmpty();
     }
+
+    @Test
+    void countInboundMessagesCountsAllOfThemRegardlessOfMarkOutboundSent() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+        store.appendMessage(conversation.id(), message("msg-1", "oi"), "trace-1");
+        store.markOutboundSent(conversation.id());
+        store.appendMessage(conversation.id(), message("msg-2", "de novo"), "trace-2");
+
+        assertThat(store.countInboundMessages(conversation.id())).isEqualTo(2);
+    }
+
+    @Test
+    void purgeMessagesOlderThanRemovesOnlyExpiredMessagesOfTheGivenBot() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+        // appendMessage sempre usa now() do Postgres pro created_at (mesma licao de
+        // markOutboundSent) - pra testar o corte por idade, insere direto com um
+        // created_at explicito no passado.
+        jdbcClient.sql("""
+                        INSERT INTO messages (id, conversation_id, direction, type, content, trace_id, created_at)
+                        VALUES (:id, :conversationId, 'inbound', 'TEXT', 'mensagem antiga', 'trace-old', :createdAt)
+                        """)
+                .param("id", java.util.UUID.randomUUID())
+                .param("conversationId", conversation.id().value())
+                .param("createdAt", java.sql.Timestamp.from(Instant.parse("2026-01-01T12:00:00Z")))
+                .update();
+        store.appendMessage(conversation.id(), message("msg-new", "mensagem nova"), "trace-new");
+
+        int purged = store.purgeMessagesOlderThan(botId, Instant.parse("2026-06-01T12:00:00Z"));
+
+        assertThat(purged).isEqualTo(1);
+        long remaining = jdbcClient.sql("SELECT count(*) FROM messages WHERE conversation_id = :id")
+                .param("id", conversation.id().value())
+                .query(Long.class).single();
+        assertThat(remaining).isEqualTo(1L);
+    }
+
+    @Test
+    void exportContactDataIsEmptyWhenTheContactDoesNotExist() {
+        assertThat(store.exportContactData(new ContactId("nao-existe"))).isEmpty();
+    }
+
+    @Test
+    void exportContactDataIncludesConversationsAndMessages() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+        store.appendMessage(conversation.id(), message("msg-1", "oi"), "trace-1");
+
+        io.sector7.bailey.core.domain.ContactDataExport export = store.exportContactData(contact.id()).orElseThrow();
+
+        assertThat(export.contact().id()).isEqualTo(contact.id());
+        assertThat(export.conversations()).hasSize(1);
+        assertThat(export.conversations().get(0).messages()).hasSize(1);
+        assertThat(export.conversations().get(0).messages().get(0).content()).isEqualTo("oi");
+        assertThat(export.conversations().get(0).messages().get(0).direction()).isEqualTo("inbound");
+    }
+
+    @Test
+    void deleteContactDataCascadesToConversationsAndMessages() {
+        Contact contact = store.findOrCreateContact(botId, contactRef);
+        Conversation conversation = store.findOrCreateConversation(botId, contact, source);
+        store.appendMessage(conversation.id(), message("msg-1", "oi"), "trace-1");
+
+        store.deleteContactData(contact.id());
+
+        assertThat(store.findContactById(contact.id())).isEmpty();
+        assertThat(store.findConversationById(conversation.id())).isEmpty();
+        long remainingMessages = jdbcClient.sql("SELECT count(*) FROM messages WHERE conversation_id = :id")
+                .param("id", conversation.id().value())
+                .query(Long.class).single();
+        assertThat(remainingMessages).isEqualTo(0L);
+    }
+
+    private InboundMessage message(String id, String text) {
+        return new InboundMessage(id, botId, source, contactRef, null,
+                MessageType.TEXT, text, null, Instant.now(), Map.of());
+    }
 }

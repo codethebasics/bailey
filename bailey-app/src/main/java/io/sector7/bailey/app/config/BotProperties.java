@@ -21,7 +21,9 @@ public record BotProperties(
         int maxToolIterations,
         @Nullable BusinessHours businessHours,
         @Nullable List<String> handoffKeywords,
-        @Nullable Tools tools
+        @Nullable Tools tools,
+        @Nullable String privacyNotice,
+        @Nullable Integer retentionDays
 ) {
 
     public record Knowledge(boolean strict, int topK, double minScore) {}

@@ -438,6 +438,99 @@ lê os eventos pendentes e entrega por HTTP a quem assinou.
 
 ---
 
+## 22. M5 — Core: `AlertPort`, aviso de privacidade e LGPD
+
+> **Escopo (ARCHITECTURE.md seção 21, linha M5)**: "API de administração
+> da KB, métricas, jobs de retenção/LGPD, alertas, compose de produção".
+> `KnowledgePort.upsertDocument`/`deleteDocument` (core) e
+> `PgVectorKnowledgePort` (adapter) já existem desde M1 — a "API de
+> administração da KB" é só expor isso via HTTP (seção 24, abaixo), sem
+> trabalho novo de core/adapter.
+
+- [x] `AlertPort` (novo port, core): `alert(String subject, String message)`
+      — mínimo que `ARCHITECTURE.md` seção 17 pede ("AlertPort
+      e-mail/Telegram para falhas recorrentes"), sem nível de severidade
+      nem contexto estruturado por não haver caso real pedindo isso
+      ainda — `feature/pipeline-alert-port`
+- [x] Caso de uso de retenção (core/pipeline): `PurgeExpiredMessages`
+      apaga mensagens mais antigas que um período configurável por bot
+      (`messages_days`, seção 14 do `ARCHITECTURE.md`) —
+      `ConversationStore#purgeMessagesOlderThan` novo — mesma branch
+      acima
+- [x] Casos de uso LGPD (core/pipeline): `ExportContactData` (snapshot
+      somente leitura via novo domínio `ContactDataExport`) e
+      `DeleteContactData` (apaga o contato; cascade no schema -
+      `V13__contact_data_cascade_delete.sql`, não uma sequência de
+      `DELETE`s mantida à mão) por `ContactId` — mesma branch acima
+- [x] Aviso de privacidade no primeiro contato: `BotConfig` ganha
+      `@Nullable privacyNotice`; `HandleInboundMessage` detecta a
+      primeira mensagem de uma conversa via
+      `ConversationStore#countInboundMessages` (novo — `conversation.version()`
+      não serve, só muda em transição de estado) e antecipa o aviso na
+      resposta. Fiado em `BotProperties`/`BotConfiguration`
+      (`bailey.bot.privacy-notice`) para já ser configurável de ponta a
+      ponta — mesma branch acima
+
+## 23. M5 — Adapters: `AlertPort` real e consultas de retenção/LGPD no Postgres
+
+- [ ] Um `AlertPort` real — e-mail (Spring Mail) ou Telegram (API HTTP
+      simples, sem SDK) — decidir qual ao implementar: Telegram não
+      exige infraestrutura de SMTP e já segue o padrão de
+      `RestClient`+WireMock deste projeto — `feature/adapter-alert-telegram`
+- [x] `ConversationStore` ganha os métodos reais de purge por idade
+      (`purgeMessagesOlderThan`), export/delete por contato
+      (`exportContactData`/`deleteContactData`) e contagem de mensagens
+      (`countInboundMessages`), implementados em
+      `PostgresConversationStore` (+ `V13` com `ON DELETE CASCADE` nas
+      FKs que referenciam `conversation_id`/`contact_id`),
+      `InMemoryConversationStore` e `FakeConversationStore` — feito
+      junto com o item de core acima (`feature/pipeline-alert-port`),
+      não numa branch separada: a implementação de cada adapter é mais
+      fácil de validar escrevendo o teste do método do core logo depois
+      de criar a interface, não guardando para depois
+
+## 24. M5 — App: API de administração da KB e LGPD
+
+- [ ] `POST`/`DELETE /v1/kb/documents` (escopo `kb:write`) usando
+      `KnowledgePort` já existente — sem lógica nova, só DTOs +
+      controller — `feature/app-kb-admin-api`
+- [ ] `GET /v1/contacts/{externalId}/export` e
+      `DELETE /v1/contacts/{externalId}` (escopo `lgpd:write`) usando os
+      casos de uso de LGPD do item 22 — mesma branch acima
+
+## 25. M5 — App: métricas e job de retenção agendado
+
+- [ ] Métricas de negócio via Micrometer (`MeterRegistry`, já
+      autoconfigurado pelo Actuator): mensagens por período, taxa de
+      transbordo, `kb.miss`, latência do `Agent`, falhas por adaptador —
+      instrumentação no `bailey-app` (core não depende de Micrometer,
+      AGENTS.md regra 1) — `feature/app-business-metrics`
+- [ ] Job agendado (`db-scheduler`, `RecurringTask`) chamando a rotina
+      de retenção do item 22 periodicamente — mesma branch acima
+
+## 26. M5 — App: alertas em falhas recorrentes e compose de produção
+
+- [ ] Dispara `AlertPort` quando `WebhookDeliveryJob` esgota as
+      tentativas (DLQ) e quando `FallbackLlmPort` esgota também o
+      fallback (os dois provedores de LLM fora) — únicos dois pontos já
+      concretos hoje; detecção de token de canal expirado fica de fora
+      por não ter um gatilho claro ainda — `feature/app-alert-triggers`
+- [ ] `docker/docker-compose.yml` revisado para produção: variáveis de
+      ambiente introduzidas desde M3/M4 (handoff, callback, Chatwoot,
+      webhook de eventos) ainda não estão no compose; healthcheck do
+      próprio `app`, política de restart — mesma branch acima
+
+## 27. Entrega do marco M5 (Operação)
+
+- [ ] Teste de ponta a ponta: KB administrada via API, retenção
+      expurgando mensagem vencida, alerta disparado numa falha
+      simulada — `feature/e2e-m5-operacao`
+- [ ] Revisar `AGENTS.md`/`ARCHITECTURE.md`: marcar M5 como entregue,
+      abrir decisões em aberto relevantes como ADR
+- [ ] Criar a tag `m5-operacao` (ver "Tags de entrega" abaixo)
+
+---
+
 ## Tags de entrega (marcos M1–M5)
 
 Uma tag só é criada quando um **marco inteiro do roadmap** (`AGENTS.md` —
@@ -2543,6 +2636,61 @@ código sem depender da sessão de chat que o gerou.
   determinística, chamada de ferramentas ativada nos dois `LlmPort`,
   `http-tool` + `collect_lead`, fallback de LLM, auditoria + config por
   bot, e a prova de que tudo isso funciona junto.
+
+### `feature/pipeline-alert-port` (M5, seções 22/23 — `AlertPort`, retenção e LGPD)
+
+- **Motivo:** abre o M5 — `ARCHITECTURE.md` seção 21 lista "jobs de
+  retenção/LGPD, alertas" como parte do marco; nada disso existia.
+- **Descoberta ao implementar o aviso de privacidade**: a primeira
+  tentativa usou `conversation.version() == 0` como sinal de "primeira
+  mensagem desta conversa" (mesmo valor inicial de toda
+  implementação de `findOrCreateConversation`) - mas `Dispatcher.dispatch()`
+  já chama `markOutboundSent` em todo turno despachado, e
+  `version()` só muda em transição de **estado**, não a cada turno. O
+  teste que prova "não repete o aviso na segunda mensagem" falhou
+  (repetia) porque a conversa continuava em `version() == 0`
+  indefinidamente. Resolvido com um sinal direto e correto: `ConversationStore#countInboundMessages`
+  (quantas mensagens inbound a conversa já recebeu no total).
+- **Descoberta ao implementar `deleteContactData`**: apagar um contato
+  precisa apagar tudo vinculado (conversas, mensagens, handoffs,
+  eventos de outbox, entregas de webhook, `tool_calls`) - uma sequência
+  de `DELETE`s na ordem certa, mantida à mão, ficaria desatualizada no
+  dia que uma tabela nova passasse a referenciar `conversation_id`.
+  Resolvido com `ON DELETE CASCADE` de verdade nas FKs existentes
+  (`V13__contact_data_cascade_delete.sql`, nomes de constraint = padrão
+  automático do Postgres `<tabela>_<coluna>_fkey`, já que nenhuma foi
+  nomeada explicitamente) - `deleteContactData` fica um único
+  `DELETE FROM contacts`. `tool_calls` (V12) nunca tinha FK nenhuma;
+  ganhou uma agora, já com cascade - sem isso, `AuditingToolPortTest`
+  (que grava `tool_calls` com um `conversation_id` sem conversa real
+  por trás) passou a falhar com violação de chave estrangeira, corrigido
+  inserindo uma conversa real no `setUp()` do teste.
+- **Resolve:**
+  - `AlertPort` (novo port, core): `alert(subject, message)` - mínimo
+    que a seção 17 do `ARCHITECTURE.md` pede, sem adapter real ainda
+    (seção 23, próximo item).
+  - `ConversationStore` ganha `countInboundMessages`, `purgeMessagesOlderThan`,
+    `exportContactData`/`deleteContactData`, implementados em
+    `InMemoryConversationStore` (core), `FakeConversationStore`
+    (`bailey-test-support`) e `PostgresConversationStore` (`bailey-adapters`,
+    + `V13`).
+  - `ContactDataExport` (novo domínio): snapshot somente leitura de um
+    contato (estado de cada conversa + mensagens, `direction`/`type`/`content`/`mediaUrl`/`createdAt`).
+  - `PurgeExpiredMessages`, `ExportContactData`, `DeleteContactData`
+    (novos casos de uso, `core/pipeline`) - wrappers finos sobre
+    `ConversationStore`, para a camada web chamar um serviço do core, não
+    um adaptador direto (regra do ArchUnit).
+  - Aviso de privacidade: `BotConfig`/`BotProperties` ganham
+    `privacyNotice` (`bailey.bot.privacy-notice`); `HandleInboundMessage`
+    antecipa o aviso na primeira resposta de uma conversa nova. Limitação
+    conhecida, documentada no código: só cobre o caminho síncrono - uma
+    primeira mensagem deferida pro Buffer não leva o aviso quando o
+    turno combinado for despachado depois.
+  - Testes em toda camada tocada: `PurgeExpiredMessagesTest`,
+    `ExportContactDataTest`, `DeleteContactDataTest`,
+    `HandleInboundMessageTest` (aviso de privacidade, primeira vs.
+    segunda mensagem) no core; contratos equivalentes em
+    `FakeConversationStoreTest`/`PostgresConversationStoreTest`.
 
 ---
 

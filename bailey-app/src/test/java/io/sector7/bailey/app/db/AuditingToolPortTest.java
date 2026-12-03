@@ -58,6 +58,19 @@ class AuditingToolPortTest {
                 .param("id", botId.value())
                 .param("name", "Assistente Clinica Sorriso")
                 .update();
+
+        // tool_calls.conversation_id ganhou uma FK de verdade em V13 (cascade
+        // delete por contato, LGPD) - precisa de uma conversa real pra apontar,
+        // nao so um UUID qualquer como antes de V13 existir.
+        jdbcClient.sql("INSERT INTO contacts (id, external_id, name) VALUES (:id, :externalId, 'Ana')")
+                .param("id", "5561999990000")
+                .param("externalId", "5561999990000")
+                .update();
+        jdbcClient.sql("INSERT INTO conversations (id, bot_id, contact_id, state) VALUES (:id, :botId, :contactId, 'BOT_ACTIVE')")
+                .param("id", ctx.conversationId().value())
+                .param("botId", botId.value())
+                .param("contactId", "5561999990000")
+                .update();
     }
 
     private static final class StubTool implements ToolPort {
