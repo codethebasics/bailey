@@ -76,12 +76,12 @@ Java 25, Spring Boot 4.x, Spring AI 2.x (somente em `atendente-adapters`), Sprin
 - Datas: `Instant` em UTC no banco e no domínio; fuso do bot só na camada de políticas, com `Clock` injetado.
 - Decisões de arquitetura relevantes viram ADR em `docs/adr/NNNN-titulo.md`.
 
-## Roadmap (estado atual: M1, M2 e M3 entregues — tags `m1-cerebro`, `m2-whatsapp`, `m3-humano-eventos`; M4 ainda não iniciado)
+## Roadmap (estado atual: M1, M2, M3 e M4 entregues — tags `m1-cerebro`, `m2-whatsapp`, `m3-humano-eventos`, `m4-acoes`; M5 ainda não iniciado)
 
 - **M1 Cérebro** (entregue): core, canal `http` síncrono, 1 provedor de LLM, memória, base de conhecimento (pgvector, modo estrito), API keys, logs.
 - **M2 WhatsApp** (entregue): adapters Cloud API e Evolution, buffer/debounce real (Scheduler do db-scheduler), áudio/imagem (STT/Vision), janela de 24 h e templates.
 - **M3 Humano e eventos** (entregue): transbordo real (`HANDOFF_PENDING`/release/close, timeout) com três adapters (webhook, whatsapp-notify, Chatwoot), eventos de integração (outbox → `webhook_subscriptions` → `webhook_deliveries` com HMAC e backoff), API manual de transbordo, modo `callback` de `/v1/messages` (com debounce de verdade).
-- **M4 Ações**: `http-tool`, ferramentas nativas, confirmação, fallback de LLM.
+- **M4 Ações** (entregue): confirmação determinística de ações sensíveis (Políticas, não o LLM), chamada de ferramentas ativada nos dois `LlmPort` (saída estruturada, não tool-calling nativo), `http-tool` genérica, ferramenta nativa `collect_lead`, segundo provedor de LLM (OpenAI) com fallback, auditoria de execução (`tool_calls`) e configuração de ferramentas por bot.
 - **M5 Operação**: administração da base, métricas, retenção/LGPD, alertas, compose de produção.
 
 Ao implementar, não antecipe marcos futuros. Entregue o marco atual completo e testado, deixando as portas prontas para os próximos.
