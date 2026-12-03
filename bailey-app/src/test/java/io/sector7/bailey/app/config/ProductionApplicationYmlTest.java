@@ -50,6 +50,7 @@ class ProductionApplicationYmlTest {
         assertThat(valueOf(props, "bailey.channels.whatsapp-cloud.verify-token")).isEqualTo("${WHATSAPP_VERIFY_TOKEN:}");
         assertThat(valueOf(props, "bailey.alert.telegram.bot-token")).isEqualTo("${BAILEY_ALERT_TELEGRAM_BOT_TOKEN:}");
         assertThat(valueOf(props, "bailey.alert.telegram.chat-id")).isEqualTo("${BAILEY_ALERT_TELEGRAM_CHAT_ID:}");
+        assertThat(valueOf(props, "bailey.security.bootstrap-api-key")).isEqualTo("${BAILEY_SECURITY_BOOTSTRAP_API_KEY:}");
     }
 
     @Test

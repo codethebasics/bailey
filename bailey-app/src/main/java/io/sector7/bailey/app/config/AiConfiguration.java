@@ -7,6 +7,7 @@ import io.sector7.bailey.adapters.llm.anthropic.AnthropicLlmPort;
 import io.sector7.bailey.adapters.llm.openai.OpenAiLlmPort;
 import io.sector7.bailey.adapters.stt.openai.OpenAiSpeechToTextPort;
 import io.sector7.bailey.adapters.vision.anthropic.AnthropicVisionPort;
+import io.sector7.bailey.core.domain.BotId;
 import io.sector7.bailey.core.port.AlertPort;
 import io.sector7.bailey.core.port.KnowledgePort;
 import io.sector7.bailey.core.port.LlmPort;
@@ -54,12 +55,13 @@ public class AiConfiguration {
     @Bean
     public LlmPort llmPort(@Qualifier("anthropicChatModel") ChatModel anthropicChatModel,
                             @Nullable @Qualifier("openAiChatModel") ChatModel openAiChatModel,
-                            ObjectMapper objectMapper, @Nullable AlertPort alertPort) {
+                            ObjectMapper objectMapper, BotProperties botProperties, @Nullable AlertPort alertPort) {
         LlmPort primary = new AnthropicLlmPort(anthropicChatModel, objectMapper);
         if (openAiChatModel == null) {
             return primary;
         }
-        return new FallbackLlmPort(primary, new OpenAiLlmPort(openAiChatModel, objectMapper), alertPort);
+        return new FallbackLlmPort(primary, new OpenAiLlmPort(openAiChatModel, objectMapper),
+                new BotId(botProperties.id()), alertPort);
     }
 
     @Bean

@@ -1,3 +1,11 @@
+# M6 (provisionamento automatizado): DB_PORT/APP_PORT parametrizados pra
+# múltiplas instâncias conseguirem rodar no mesmo host sem colidir -
+# cada instância precisa do seu próprio DB_PORT/APP_PORT (e, se for o
+# caso, de um COMPOSE_PROJECT_NAME próprio, pra não compartilhar
+# volume/rede com outra instância). Em produção com várias instâncias,
+# nenhuma delas deveria expor a porta direto pra internet - um reverse
+# proxy/ingress na frente (subdomínio ou path por cliente) é quem
+# recebe tráfego externo, não o compose em si.
 services:
   postgres:
     image: pgvector/pgvector:pg17
@@ -6,7 +14,7 @@ services:
       POSTGRES_USER: bailey
       POSTGRES_PASSWORD: ${DB_PASSWORD:-bailey}
     ports:
-      - "5432:5432"
+      - "${DB_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -20,7 +28,18 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile
+    # M6 (provisionamento automatizado): persona/ferramentas/guardrails do
+    # agente (bailey.bot.*) não têm placeholder de env var - vêm do
+    # application.yml empacotado na imagem. Pra provisionar agentes
+    # diferentes a partir da MESMA imagem, monte um arquivo de config por
+    # agente e aponte SPRING_CONFIG_ADDITIONAL_LOCATION pra ele (recurso
+    # padrão do Spring Boot, nenhum código novo aqui) - descomente as duas
+    # linhas abaixo e crie docker/agents/<nome>.yml com só a seção
+    # "bailey.bot" daquele agente (ver docs/PROVISIONING_RUNBOOK.md).
+    # volumes:
+    #   - ./agents/clinica-sorriso.yml:/config/bot.yml:ro
     environment:
+      # SPRING_CONFIG_ADDITIONAL_LOCATION: file:/config/bot.yml
       # DB_URL/DB_USERNAME/DB_PASSWORD casam com os placeholders de
       # application.yml (feature/infra-datasource-config).
       DB_URL: jdbc:postgresql://postgres:5432/bailey
@@ -63,11 +82,17 @@ services:
       # webhook, fallback de LLM esgotado) so logam.
       BAILEY_ALERT_TELEGRAM_BOT_TOKEN: ${BAILEY_ALERT_TELEGRAM_BOT_TOKEN:-}
       BAILEY_ALERT_TELEGRAM_CHAT_ID: ${BAILEY_ALERT_TELEGRAM_CHAT_ID:-}
+      # Bootstrap de API key (M6, provisionamento automatizado) - sem valor,
+      # nenhuma chave e criada automaticamente (continua precisando de um
+      # INSERT manual). Com valor E a tabela api_keys vazia no boot, cria a
+      # primeira chave (todos os escopos) - pensado pra quem provisiona uma
+      # instancia nova por automacao, sem acesso direto ao banco.
+      BAILEY_SECURITY_BOOTSTRAP_API_KEY: ${BAILEY_SECURITY_BOOTSTRAP_API_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy
     ports:
-      - "8080:8080"
+      - "${APP_PORT:-8080}:8080"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/actuator/health"]
       interval: 10s

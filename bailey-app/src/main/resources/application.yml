@@ -133,3 +133,9 @@ bailey:
     telegram:
       bot-token: ${BAILEY_ALERT_TELEGRAM_BOT_TOKEN:}
       chat-id: ${BAILEY_ALERT_TELEGRAM_CHAT_ID:}
+  # Bootstrap de API key (M6, IMPLEMENTATION_CHECKLIST.md - "Provisionamento
+  # automatizado") - sem valor, ApiKeyBootstrap nao faz nada. Com valor E a
+  # tabela api_keys vazia, cria a primeira chave (todos os escopos) no boot -
+  # pra um orquestrador provisionar uma instancia nova sem acesso ao banco.
+  security:
+    bootstrap-api-key: ${BAILEY_SECURITY_BOOTSTRAP_API_KEY:}
