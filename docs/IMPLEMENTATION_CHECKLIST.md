@@ -300,9 +300,13 @@ lê os eventos pendentes e entrega por HTTP a quem assinou.
 - [x] Teste de ponta a ponta: pedido de transbordo real (palavra-chave →
       `HANDOFF_PENDING` → entrega por um adapter real) + evento de outbox
       entregue por webhook assinado + `reply_mode: callback` — `feature/e2e-m3-humano-eventos`
-- [ ] Revisar `AGENTS.md`/`ARCHITECTURE.md`: marcar M3 como entregue,
-      abrir decisões em aberto relevantes como ADR
-- [ ] Criar a tag `m3-humano-eventos` (ver "Tags de entrega" abaixo)
+- [x] Revisar `AGENTS.md`/`ARCHITECTURE.md`: marcar M3 como entregue,
+      abrir decisões em aberto relevantes como ADR — `AGENTS.md`
+      (roadmap) e `docs/ARCHITECTURE.md` (tabela de marcos) atualizados;
+      ADRs `0004` (HandoffTicket.id reaproveita id externo), `0005`
+      (jsonb em vez de array Postgres) e `0006` (callback_url por
+      requisição, segredo por instância)
+- [x] Criar a tag `m3-humano-eventos` (ver "Tags de entrega" abaixo)
 
 ---
 
@@ -2124,6 +2128,29 @@ código sem depender da sessão de chat que o gerou.
     `CallbackNotifierTest`, `ProcessBufferedTurnHandlerTest`) cobrindo
     o caminho novo e o caso de erro (callback pendente sem
     `CallbackNotifier` configurado).
+
+### Entrega do marco M3 — revisão de docs e ADRs
+
+- **Motivo:** fecha a seção 15 do M3 — com o addendum de debounce acima,
+  todos os itens das seções 11 a 15 estão `- [x]`, o critério objetivo
+  de "Tags de entrega" para abrir a tag `m3-humano-eventos`.
+- **Resolve:**
+  - `AGENTS.md` (seção Roadmap) e `docs/ARCHITECTURE.md` (tabela de
+    marcos, linha M3): marcados como **Entregue** (tag
+    `m3-humano-eventos`), mesmo padrão já usado para M1/M2.
+  - Três ADRs novos para decisões tomadas ao longo do M3 que não
+    estavam registradas em nenhum outro lugar:
+    - `0004-handoff-ticket-id-reusa-id-externo.md`: por que
+      `HandoffTicket.id()` guarda o id da conversa no sistema externo
+      (ex. Chatwoot) em vez de um UUID aleatório.
+    - `0005-jsonb-em-vez-de-array-postgres.md`: por que colunas de
+      array novas (`webhook_subscriptions.event_types`) usam `jsonb`
+      em vez de `text[]`, evitando a fricção de `Connection.createArrayOf`
+      já exposta por `ApiKeyRepositoryTest`.
+    - `0006-callback-url-por-requisicao-segredo-por-instancia.md`:
+      consolida as decisões do modo `callback` (origem do
+      `callback_url`, segredo único por instância, sem retentativa) e
+      documenta a correção do debounce feita no addendum acima.
 
 ---
 
