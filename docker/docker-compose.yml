@@ -25,6 +25,20 @@ services:
     restart: unless-stopped
 
   app:
+    # Por padrão, puxa a imagem publicada pelo CI (`docker compose up -d`
+    # sem mais nada) - ver .github/workflows/docker-publish.yml. "latest"
+    # só se move em tag de marco (m1-cerebro...m6-provisionamento), não a
+    # cada push em develop, então é sempre uma versão testada de ponta a
+    # ponta. BAILEY_IMAGE_TAG troca pra "develop" (mais recente, também
+    # publicado, mas só com o `mvn verify` da branch - não uma tag de
+    # marco) se quiser testar algo ainda não tagueado.
+    #
+    # `build:` continua aqui pra quem está desenvolvendo a própria Bailey:
+    # `docker compose up -d --build` builda local a partir do Dockerfile
+    # em vez de puxar do registry (exige rodar
+    # `./mvnw -pl bailey-app -am package` antes - o Dockerfile só copia
+    # o .jar já compilado, não compila nada).
+    image: ghcr.io/codethebasics/bailey:${BAILEY_IMAGE_TAG:-latest}
     build:
       context: ..
       dockerfile: docker/Dockerfile

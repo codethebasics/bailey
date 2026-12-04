@@ -16,11 +16,14 @@
 
 ## Passo a passo
 
-1. **Baixe a imagem publicada** (CI publica em
-   `ghcr.io/<owner>/bailey:<tag>` a cada tag de marco e a cada push em
-   `develop` — ver `.github/workflows/docker-publish.yml`) ou faça
-   checkout do repositório e deixe o `docker compose build` buildar
-   localmente a partir do `docker/Dockerfile`.
+1. **Nada a baixar manualmente** — `docker/docker-compose.yml` já
+   referencia `ghcr.io/codethebasics/bailey:${BAILEY_IMAGE_TAG:-latest}`
+   (CI publica a cada tag de marco e a cada push em `develop` — ver
+   `.github/workflows/docker-publish.yml`); `docker compose up -d`
+   puxa essa imagem sozinho. Só quem está desenvolvendo a própria
+   Bailey precisa buildar local: `./mvnw -pl bailey-app -am package`
+   (o Dockerfile só copia o `.jar` já compilado, não compila nada) e
+   `docker compose up -d --build` em vez do comando do passo 3.
 
 2. **Prepare a configuração do agente.** Copie
    `docker/.env.example` para `docker/.env` (nunca comitar — já está no
