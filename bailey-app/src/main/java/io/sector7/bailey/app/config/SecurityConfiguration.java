@@ -19,7 +19,7 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
  * Autenticacao via API key (ARCHITECTURE.md secao 9): sem sessao, sem
  * login form/basic - so o ApiKeyAuthenticationFilter decide quem esta
  * autenticado. messages:write e exigido para POST /v1/messages,
- * events:manage para POST /v1/webhooks/subscriptions, handoff:write para
+ * events:manage para POST/DELETE /v1/webhooks/subscriptions, handoff:write para
  * POST /v1/conversations/{id}/handoff/release e /close, kb:write para
  * POST/DELETE /v1/kb/documents (administracao da KB, M5), lgpd:write
  * para GET /v1/contacts/{externalId}/export e DELETE /v1/contacts/{externalId}
@@ -77,6 +77,7 @@ public class SecurityConfiguration {
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/channels/**").permitAll()
                         .requestMatchers(org.springframework.http.HttpMethod.POST, "/v1/messages").hasAuthority("messages:write")
                         .requestMatchers(org.springframework.http.HttpMethod.POST, "/v1/webhooks/subscriptions").hasAuthority("events:manage")
+                        .requestMatchers(org.springframework.http.HttpMethod.DELETE, "/v1/webhooks/subscriptions/*").hasAuthority("events:manage")
                         .requestMatchers(org.springframework.http.HttpMethod.POST, "/v1/conversations/*/handoff/release").hasAuthority("handoff:write")
                         .requestMatchers(org.springframework.http.HttpMethod.POST, "/v1/conversations/*/close").hasAuthority("handoff:write")
                         .requestMatchers(org.springframework.http.HttpMethod.POST, "/v1/kb/documents").hasAuthority("kb:write")

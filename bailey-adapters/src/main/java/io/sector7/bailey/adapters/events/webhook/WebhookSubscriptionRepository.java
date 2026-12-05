@@ -11,8 +11,8 @@ import java.util.UUID;
 
 /**
  * Persistencia de webhook_subscriptions (V8__webhook_subscriptions_schema.sql,
- * ARCHITECTURE.md secao 9/15, M3). So escrita (cadastro via
- * POST /v1/webhooks/subscriptions) - leitura para o job de entrega
+ * ARCHITECTURE.md secao 9/15, M3). Cadastro (POST) e cancelamento (DELETE)
+ * via WebhookSubscriptionsController - leitura para o job de entrega
  * (feature/adapter-webhook-delivery) ainda nao existe aqui.
  */
 public final class WebhookSubscriptionRepository {
@@ -44,6 +44,25 @@ public final class WebhookSubscriptionRepository {
                 .update();
 
         return new WebhookSubscription(id.toString(), botId, url, eventTypes);
+    }
+
+    /**
+     * @return true se existia uma assinatura com esse id para esse bot e ela
+     * foi removida; false se nao existia (idempotente - chamar duas vezes
+     * nao e erro, so a segunda vez nao acha nada pra remover).
+     */
+    public boolean delete(BotId botId, UUID id) {
+        Objects.requireNonNull(botId, "botId");
+        Objects.requireNonNull(id, "id");
+
+        int rowsAffected = jdbcClient.sql("""
+                        DELETE FROM webhook_subscriptions WHERE id = :id AND bot_id = :botId
+                        """)
+                .param("id", id)
+                .param("botId", botId.value())
+                .update();
+
+        return rowsAffected > 0;
     }
 
     private String toJson(List<String> eventTypes) {

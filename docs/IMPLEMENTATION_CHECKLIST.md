@@ -279,6 +279,13 @@ lê os eventos pendentes e entrega por HTTP a quem assinou.
       documenta; listar/remover ficam para quando houver necessidade
       real) — migração `webhook_subscriptions` incluída aqui (precisa
       existir para o endpoint funcionar) — `feature/channel-webhook-subscriptions-api`
+- [x] Endpoint `DELETE /v1/webhooks/subscriptions/{id}` (mesmo escopo
+      `events:manage` do `POST` acima) — a necessidade real do item
+      anterior apareceu: integração com cliente (Blobfish) removendo um
+      agente do lado dele deixava a assinatura órfã do lado da Bailey
+      pra sempre, sem jeito de cancelar; `204` se existia e foi
+      cancelada, `404` se o `id` não existe (idempotente) —
+      `feature/webhook-subscription-delete`
 - [x] Migração Flyway para `webhook_deliveries` (ARCHITECTURE.md seção 15)
       — parte de `feature/adapter-webhook-delivery`
 - [x] Job de entrega (`Scheduler`/db-scheduler, mesmo padrão do buffer):

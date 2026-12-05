@@ -30,11 +30,13 @@ import org.springframework.test.web.servlet.MockMvc;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -168,6 +170,34 @@ class SecurityFilterChainTest {
                                 {"url": "https://x.com", "secret": "s", "event_types": ["kb.miss"]}
                                 """))
                 .andExpect(status().isCreated());
+    }
+
+    @Test
+    void rejectsWebhookSubscriptionDeleteWithoutAnAuthorizationHeader() throws Exception {
+        mockMvc.perform(delete("/v1/webhooks/subscriptions/" + UUID.randomUUID()))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void rejectsWebhookSubscriptionDeleteWithoutTheEventsManageScope() throws Exception {
+        when(apiKeyRepository.findActiveByHash(anyString())).thenReturn(Optional.of(
+                new ApiKeyRecord("id-1", "chave-sem-escopo", List.of("messages:write"), List.of("exemplo"))));
+
+        mockMvc.perform(delete("/v1/webhooks/subscriptions/" + UUID.randomUUID())
+                        .header("Authorization", "Bearer chave-sem-escopo"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void acceptsAValidKeyWithTheEventsManageScopeForDelete() throws Exception {
+        UUID subscriptionId = UUID.randomUUID();
+        when(apiKeyRepository.findActiveByHash(anyString())).thenReturn(Optional.of(
+                new ApiKeyRecord("id-1", "chave-valida", List.of("events:manage"), List.of("exemplo"))));
+        when(webhookSubscriptionRepository.delete(eq(new BotId("exemplo")), eq(subscriptionId))).thenReturn(true);
+
+        mockMvc.perform(delete("/v1/webhooks/subscriptions/" + subscriptionId)
+                        .header("Authorization", "Bearer chave-valida"))
+                .andExpect(status().isNoContent());
     }
 
     @Test
