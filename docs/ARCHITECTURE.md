@@ -335,6 +335,7 @@ Spring Web MVC com **virtual threads** habilitadas (`spring.threads.virtual.enab
 | PUT | `/v1/kb/documents/{id}` | `kb:write` | Cria ou atualiza documento da base |
 | DELETE | `/v1/kb/documents/{id}` | `kb:write` | Remove documento |
 | POST | `/v1/webhooks/subscriptions` | `events:manage` | Assina eventos (URL + tipos + segredo) |
+| DELETE | `/v1/webhooks/subscriptions/{id}` | `events:manage` | Cancela uma assinatura |
 | POST | `/channels/{kind}/{accountId}/webhook` | assinatura do provedor | Entrada dos canais (WhatsApp etc.) |
 | GET | `/channels/{kind}/{accountId}/webhook` | token de verificação | Handshake de verificação da Meta |
 | GET | `/actuator/health/liveness`, `/actuator/health/readiness` | público | Saúde para o orquestrador de containers |

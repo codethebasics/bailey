@@ -43,6 +43,7 @@ Toda requisição autenticada passa por um **rate limit por chave**
 | `/v1/conversations/{id}/handoff/release` | POST | `handoff:write` | Atendente humano libera a conversa de volta pro bot |
 | `/v1/conversations/{id}/close` | POST | `handoff:write` | Atendente humano encerra a conversa |
 | `/v1/webhooks/subscriptions` | POST | `events:manage` | Assinar eventos de domínio por webhook |
+| `/v1/webhooks/subscriptions/{id}` | DELETE | `events:manage` | Cancelar uma assinatura |
 | `/v1/kb/documents` | POST / DELETE | `kb:write` | Administrar a base de conhecimento |
 | `/v1/contacts/{externalId}/export` | GET | `lgpd:write` | Exportar todos os dados de um contato (LGPD) |
 | `/v1/contacts/{externalId}` | DELETE | `lgpd:write` | Apagar todos os dados de um contato (LGPD) |
@@ -216,6 +217,19 @@ com os mesmos headers de assinatura HMAC da seção 3
 reagendam com backoff exponencial; depois de 5 tentativas, a entrega
 some da fila ativa (DLQ) e a instância recebe um alerta interno — não
 há reentrega automática além disso.
+
+Para parar de receber, cancele a assinatura:
+
+```
+DELETE /v1/webhooks/subscriptions/{id}
+```
+
+`id` é o valor retornado no cadastro (`POST` acima). `204` se existia e
+foi cancelada, `404` se o `id` não existe — chamar duas vezes não é erro
+grave de quem chama (idempotente). Sem isso, a única forma de parar uma
+entrega era pelo lado de quem opera a instância — se você removeu o
+agente/integração que consumia o webhook do seu lado, cancele a
+assinatura também, ou o Bailey continua tentando entregar pra sempre.
 
 ### Catálogo de eventos hoje disponíveis
 

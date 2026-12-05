@@ -17,6 +17,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -89,6 +90,32 @@ class WebhookSubscriptionsControllerTest {
                         .content("""
                                 {"url": "https://x.com", "secret": "s", "event_types": []}
                                 """))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void deletesAnExistingSubscriptionAndReturnsA204() throws Exception {
+        when(botProperties.id()).thenReturn("clinica-sorriso");
+        java.util.UUID id = java.util.UUID.randomUUID();
+        when(repository.delete(eq(new BotId("clinica-sorriso")), eq(id))).thenReturn(true);
+
+        mockMvc.perform(delete("/v1/webhooks/subscriptions/" + id))
+                .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void returnsA404WhenTheSubscriptionDoesNotExist() throws Exception {
+        when(botProperties.id()).thenReturn("clinica-sorriso");
+        java.util.UUID id = java.util.UUID.randomUUID();
+        when(repository.delete(eq(new BotId("clinica-sorriso")), eq(id))).thenReturn(false);
+
+        mockMvc.perform(delete("/v1/webhooks/subscriptions/" + id))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void rejectsAnInvalidIdWithBadRequest() throws Exception {
+        mockMvc.perform(delete("/v1/webhooks/subscriptions/nao-e-um-uuid"))
                 .andExpect(status().isBadRequest());
     }
 }

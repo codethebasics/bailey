@@ -81,4 +81,41 @@ class WebhookSubscriptionRepositoryTest {
         assertThat(row.get("secret")).isEqualTo("segredo-123");
         assertThat(row.get("event_types")).isEqualTo("[\"handoff.requested\"]");
     }
+
+    @Test
+    void deleteRemovesAnExistingSubscriptionAndReturnsTrue() {
+        WebhookSubscription subscription = repository.create(
+                botId, "https://crm.cliente.com/webhooks", "segredo-123", List.of("handoff.requested"));
+
+        boolean deleted = repository.delete(botId, java.util.UUID.fromString(subscription.id()));
+
+        assertThat(deleted).isTrue();
+        long remaining = jdbcClient.sql("SELECT count(*) FROM webhook_subscriptions WHERE id = :id")
+                .param("id", java.util.UUID.fromString(subscription.id()))
+                .query(Long.class)
+                .single();
+        assertThat(remaining).isZero();
+    }
+
+    @Test
+    void deleteReturnsFalseWhenTheSubscriptionDoesNotExist() {
+        boolean deleted = repository.delete(botId, java.util.UUID.randomUUID());
+
+        assertThat(deleted).isFalse();
+    }
+
+    @Test
+    void deleteDoesNotRemoveASubscriptionBelongingToAnotherBot() {
+        BotId otherBotId = new BotId("outra-clinica");
+        jdbcClient.sql("INSERT INTO bots (id, name) VALUES (:id, :name)")
+                .param("id", otherBotId.value())
+                .param("name", "Outra Clinica")
+                .update();
+        WebhookSubscription subscription = repository.create(
+                otherBotId, "https://crm.cliente.com/webhooks", "segredo-123", List.of("handoff.requested"));
+
+        boolean deleted = repository.delete(botId, java.util.UUID.fromString(subscription.id()));
+
+        assertThat(deleted).isFalse();
+    }
 }
